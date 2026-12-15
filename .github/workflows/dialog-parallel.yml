@@ -10,9 +10,12 @@ on:
 
 permissions: {}
 
+# Satu run berjalan pada satu waktu. Tanpa `queue: max`, hanya satu run yang boleh menunggu
+# dan run antre yang lama dibatalkan saat ada run baru (mis. Bagian narasi yang dikirim berturut-turut).
 concurrency:
   group: dialog-parallel
   cancel-in-progress: false
+  queue: max
 
 env:
   STORAGE_REPO: harvey-moeid/byga-voice-storage
@@ -51,7 +54,7 @@ jobs:
             and (.dialogue | type == "array" and length >= 1 and length <= 20)
             and (.voices as $v | all(.dialogue[];
               (.speaker | type == "string") and ($v[.speaker] != null)
-              and (.text | type == "string" and length > 0)
+              and (.text | type == "string" and length > 0 and length <= 600)
               and ((.pause_after_ms // 0) | type == "number" and . >= 0 and . <= 5000 and . == floor)))
             and ((.timesteps // 10) | type == "number" and . >= 1 and . <= 20 and . == floor)
             and ((.cfg // 2) | type == "number" and . >= 0 and . <= 5)
@@ -232,10 +235,17 @@ jobs:
             done
             return 1
           }
+          # Segmen audio dan metrik wajib terunggah: tanpa keduanya merge pasti gagal.
+          # Kegagalan berkas lain (log CLI) hanya dicatat.
+          FAIL=0
           for f in *; do
             [[ -f "$f" ]] || continue
-            put "$f" "jobs/$JOB_ID/runs/$GITHUB_RUN_ID/seg/$f" "dialog-parallel $JOB_ID: $f" || echo "gagal unggah $f"
+            if ! put "$f" "jobs/$JOB_ID/runs/$GITHUB_RUN_ID/seg/$f" "dialog-parallel $JOB_ID: $f"; then
+              echo "gagal unggah $f"
+              case "$f" in raw_*.wav|metrics_*.txt) FAIL=1 ;; esac
+            fi
           done
+          (( FAIL == 0 )) || { echo "::error::segmen wajib gagal diunggah"; exit 1; }
 
       - name: Bersihkan
         if: always()
@@ -318,7 +328,7 @@ jobs:
 
 
           def split_cues(text):
-              sents = [s.strip() for s in re.findall(r'.+?[.!?\u2026]+(?=\s|$)|.+$', text) if s.strip()]
+              sents = [s.strip() for s in re.findall(r'.+?[.!?…]+(?=\s|$)|.+$', text) if s.strip()]
               cues = []
               cur = ''
               for s in sents:
