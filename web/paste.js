@@ -70,12 +70,13 @@
     const r = parse(box.value);
     const errs = r.errors.slice();
     const oldSpeakers = draft.speakers.filter((s) => s.name);
-    const speakers = replace ? [] : oldSpeakers.map((s) => ({ name: s.name, voice: s.voice }));
+    const speakers = replace ? [] : oldSpeakers.map((s) => ({ name: s.name, voice: s.voice, refText: s.refText || '' }));
     const keep = replace ? [] : draft.lines.filter((l) => l.text.trim());
     r.names.forEach((n) => {
       if (speakers.some((s) => s.name === n)) return;
       const old = oldSpeakers.find((s) => s.name === n);
-      speakers.push({ name: n, voice: (old && old.voice) || guessVoice(n) });
+      const voice = (old && old.voice) || guessVoice(n);
+      speakers.push({ name: n, voice, refText: old && old.voice === voice ? (old.refText || '') : '' });
     });
     if (speakers.length > MAX_SPEAKERS) errs.push('Karakter lebih dari ' + MAX_SPEAKERS + ': ' + speakers.map((s) => s.name).join(', ') + '.');
     if (keep.length + r.lines.length > MAX_LINES) {
