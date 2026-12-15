@@ -2,68 +2,97 @@
 <html lang='id'>
 <head>
 <meta charset='utf-8'>
-<meta name='viewport' content='width=device-width, initial-scale=1'>
+<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>
 <meta http-equiv='Content-Security-Policy' content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src https://api.github.com; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name='referrer' content='no-referrer'>
-<meta name='theme-color' content='#14532d'>
-<title>Voice Dialogue Studio</title>
+<meta name='color-scheme' content='light dark'>
+<meta name='theme-color' media='(prefers-color-scheme: light)' content='#F8FAFC'>
+<meta name='theme-color' media='(prefers-color-scheme: dark)' content='#0B1220'>
+<meta name='mobile-web-app-capable' content='yes'>
+<title>Voice Studio</title>
 <link rel='manifest' href='manifest.webmanifest'>
-<link rel='icon' href='icon.svg' type='image/svg+xml'>
+<link rel='icon' href='icons/favicon.ico' sizes='48x48'>
+<link rel='icon' type='image/png' sizes='32x32' href='icons/favicon-32.png'>
+<link rel='icon' type='image/png' sizes='16x16' href='icons/favicon-16.png'>
+<link rel='apple-touch-icon' href='icons/apple-touch-icon.png'>
+<script src='theme.js'></script>
 <link rel='stylesheet' href='style.css'>
 </head>
 <body>
-<header>
-  <h1>Voice Dialogue Studio</h1>
-  <button id='logout' type='button' hidden>Keluar</button>
+<div id='offline' class='offline' role='status' hidden>Anda sedang offline. Render dan unggah butuh koneksi internet.</div>
+
+<header class='appbar'>
+  <div class='brand'>
+    <img id='logo' class='logo' src='icons/logo-mark.png' alt='' width='32' height='32'>
+    <h1>Voice Studio</h1>
+  </div>
+  <div class='appbar-actions'>
+    <button type='button' class='icon-btn js-install' aria-label='Pasang aplikasi' hidden><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M12 3v12m0 0-4-4m4 4 4-4M5 21h14'/></svg></button>
+    <button id='notifBtn' type='button' class='icon-btn' aria-label='Aktifkan notifikasi selesai render' aria-pressed='false' hidden><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4'/></svg></button>
+    <button id='themeBtn' type='button' class='icon-btn' aria-label='Ganti tema terang atau gelap'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z'/></svg></button>
+    <button id='logout' type='button' class='icon-btn' aria-label='Keluar' hidden><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M9 21H5V3h4M16 17l5-5-5-5M21 12H9'/></svg></button>
+  </div>
 </header>
+
+<div id='updateBar' class='update-bar' role='status' hidden>
+  <p>Versi baru tersedia. Memperbarui memuat ulang halaman dan menghapus token dari memori.</p>
+  <div class='update-actions'>
+    <button id='updateBtn' type='button' class='primary-sm'>Perbarui</button>
+    <button id='updateLater' type='button' class='ghost-sm'>Nanti</button>
+  </div>
+</div>
+
 <p id='msg' role='status' aria-live='polite'></p>
+
 <main>
-  <section id='login'>
-    <h2>Masuk</h2>
-    <p>Tempel GitHub fine-grained token. Token hanya disimpan di memori halaman ini. Token hilang saat Anda keluar, memuat ulang atau menutup halaman, atau setelah 30 menit tanpa aktivitas.</p>
-    <label for='token'>GitHub token</label>
-    <input id='token' type='password' autocomplete='off' autocapitalize='off' spellcheck='false'>
-    <button id='loginBtn' type='button'>Masuk</button>
+  <section id='login' class='login'>
+    <div class='hero'>
+      <img id='heroLogo' class='hero-logo' src='icons/logo-mark.png' alt='' width='88' height='88'>
+      <h2>Masuk ke Voice Studio</h2>
+      <p>Buat dialog dan narasi suara multi-karakter.</p>
+    </div>
+    <div class='panel'>
+      <p class='hint'>Tempel GitHub fine-grained token. Token hanya disimpan di memori halaman ini. Token hilang saat Anda keluar, memuat ulang atau menutup halaman, atau setelah 30 menit tanpa aktivitas.</p>
+      <label for='token'>GitHub token</label>
+      <input id='token' type='password' autocomplete='off' autocapitalize='off' spellcheck='false'>
+      <button id='loginBtn' type='button' class='primary'>Masuk</button>
+    </div>
     <details>
       <summary>Izin token yang dibutuhkan</summary>
-      <ul>
+      <ul class='bullets'>
         <li>Resource owner: akun Anda. Repository access: hanya <code>byga-voice-studio</code> dan <code>byga-voice-storage</code>.</li>
         <li>Repo studio: Actions, Read and write.</li>
         <li>Repo storage: Contents, Read and write.</li>
         <li>Pilih masa berlaku sesingkat yang praktis. Jangan pakai token klasik atau token dengan akses ke semua repo.</li>
       </ul>
     </details>
+    <button type='button' class='tonal js-install' hidden>Pasang ke layar utama</button>
   </section>
 
   <div id='app' hidden>
-    <nav role='tablist' class='tabs'>
-      <button type='button' role='tab' data-tab='render' aria-selected='true'>Render</button>
-      <button type='button' role='tab' data-tab='narration' aria-selected='false'>Narasi</button>
-      <button type='button' role='tab' data-tab='voices' aria-selected='false'>Suara</button>
-      <button type='button' role='tab' data-tab='history' aria-selected='false'>Riwayat</button>
-    </nav>
-
     <section id='tab-render' class='tab'>
       <h2>Karakter</h2>
       <div id='speakers'></div>
-      <button id='addSpeaker' type='button'>+ Karakter</button>
+      <button id='addSpeaker' type='button' class='add'>+ Karakter</button>
 
       <h2>Dialog</h2>
       <details id='pasteBox'>
         <summary>Tempel naskah sekaligus</summary>
-        <p>Satu ucapan per baris dengan format <code>nama: teks</code>. Baris tanpa <code>nama:</code> disambung ke ucapan sebelumnya. Ucapan lebih dari 600 karakter dipecah otomatis per kalimat. Karakter dibuat otomatis (maks 3) dan sampel suara dipilih bila namanya sama dengan nama profil.</p>
+        <p class='hint'>Satu ucapan per baris dengan format <code>nama: teks</code>. Baris tanpa <code>nama:</code> disambung ke ucapan sebelumnya. Ucapan lebih dari 600 karakter dipecah otomatis per kalimat. Karakter dibuat otomatis (maks 3) dan sampel suara dipilih bila namanya sama dengan nama profil.</p>
         <textarea id='pasteText' rows='8' spellcheck='false' aria-label='Naskah dialog' placeholder='ayah: Assalamualaikum, sudah siap berangkat?&#10;anak: Sudah, Yah!&#10;ibu: Hati-hati di jalan ya.'></textarea>
         <button id='pasteReplace' type='button'>Ganti dialog</button>
         <button id='pasteAppend' type='button'>Tambahkan ke dialog</button>
       </details>
       <div id='lines'></div>
-      <button id='addLine' type='button'>+ Baris</button>
+      <button id='addLine' type='button' class='add'>+ Baris</button>
 
       <h2>Pengaturan</h2>
-      <div class='grid'>
-        <label>Durasi sampel referensi (detik, 3-20)<input id='ref' type='number' min='3' max='20' step='1'></label>
-        <label>Timesteps (1-20)<input id='ts' type='number' min='1' max='20' step='1'></label>
-        <label>CFG (0-5)<input id='cfg' type='number' min='0' max='5' step='0.1'></label>
+      <div class='panel'>
+        <div class='grid'>
+          <label>Durasi sampel referensi (detik, 3-20)<input id='ref' type='number' min='3' max='20' step='1' inputmode='numeric'></label>
+          <label>Timesteps (1-20)<input id='ts' type='number' min='1' max='20' step='1' inputmode='numeric'></label>
+          <label>CFG (0-5)<input id='cfg' type='number' min='0' max='5' step='0.1' inputmode='decimal'></label>
+        </div>
       </div>
       <button id='render' type='button' class='primary'>Render dialog</button>
       <div id='status' class='status' aria-live='polite'></div>
@@ -71,46 +100,64 @@
 
     <section id='tab-narration' class='tab' hidden>
       <h2>Narasi</h2>
-      <p>Satu suara untuk seluruh teks. Tempel narasi, pisahkan paragraf dengan baris kosong, lalu teks dipecah otomatis per kalimat menjadi baris render. Hasilnya masuk ke tab Render supaya bisa diperiksa dan diedit dulu.</p>
-      <label>Suara narator<select id='narVoice' aria-label='Sampel suara narator'></select></label>
-      <label>Teks narasi<textarea id='narText' rows='12' spellcheck='false' placeholder='Pagi itu kota masih sepi. Matahari baru naik di balik gedung-gedung tua.&#10;&#10;Di sudut jalan, sebuah warung kecil mulai membuka pintunya.'></textarea></label>
-      <div class='grid'>
-        <label>Panjang maksimal per baris<select id='narChunk'>
-          <option value='150'>150 karakter (uji, ~13 detik per baris)</option>
-          <option value='250'>250 karakter (pendek)</option>
-          <option value='350' selected>350 karakter (disarankan)</option>
-          <option value='500'>500 karakter (panjang)</option>
-        </select></label>
-        <label>Jeda antar paragraf (ms)<input id='narParaPause' type='number' min='0' max='5000' step='50' value='700'></label>
-        <label>Jeda antar potongan (ms)<input id='narSentPause' type='number' min='0' max='5000' step='50' value='150'></label>
+      <p class='sub'>Satu suara untuk seluruh teks. Tempel narasi, pisahkan paragraf dengan baris kosong, lalu teks dipecah otomatis per kalimat menjadi baris render. Hasilnya masuk ke tab Render supaya bisa diperiksa dan diedit dulu.</p>
+      <div class='panel'>
+        <label>Suara narator<select id='narVoice' aria-label='Sampel suara narator'></select></label>
+        <label>Teks narasi<textarea id='narText' rows='12' spellcheck='false' placeholder='Pagi itu kota masih sepi. Matahari baru naik di balik gedung-gedung tua.&#10;&#10;Di sudut jalan, sebuah warung kecil mulai membuka pintunya.'></textarea></label>
+        <div class='grid'>
+          <label>Panjang maksimal per baris<select id='narChunk'>
+            <option value='150'>150 karakter (uji, ~13 detik per baris)</option>
+            <option value='250'>250 karakter (pendek)</option>
+            <option value='350' selected>350 karakter (disarankan)</option>
+            <option value='500'>500 karakter (panjang)</option>
+          </select></label>
+          <label>Jeda antar paragraf (ms)<input id='narParaPause' type='number' min='0' max='5000' step='50' value='700' inputmode='numeric'></label>
+          <label>Jeda antar potongan (ms)<input id='narSentPause' type='number' min='0' max='5000' step='50' value='150' inputmode='numeric'></label>
+        </div>
+        <p id='narInfo' class='hint' role='status' aria-live='polite'></p>
+        <label id='narPartBox' hidden>Bagian yang dirender<select id='narPart'></select></label>
       </div>
-      <p id='narInfo' role='status' aria-live='polite'></p>
-      <label id='narPartBox' hidden>Bagian yang dirender<select id='narPart'></select></label>
       <button id='narApply' type='button' class='primary'>Pakai di tab Render</button>
     </section>
 
     <section id='tab-voices' class='tab' hidden>
       <h2>Profil suara (maks 3)</h2>
+      <div id='voicesSkel' class='skel-list' hidden></div>
+      <div id='voicesState' hidden></div>
       <ul id='voiceList' class='list'></ul>
       <h3>Tambah atau ganti sampel</h3>
-      <label>Nama profil (huruf, angka, _ atau -)<input id='voiceName' type='text' maxlength='32'></label>
-      <label>Berkas audio (wav, mp3, m4a, mp4; maks 25 MB)<input id='voiceFile' type='file' accept='.wav,.mp3,.m4a,.mp4,audio/*,video/mp4'></label>
-      <label class='check'><input id='voiceConsent' type='checkbox'> Saya pemilik suara ini atau punya izin untuk menggunakannya.</label>
-      <button id='voiceUpload' type='button'>Unggah ke storage privat</button>
+      <div class='panel'>
+        <label>Nama profil (huruf, angka, _ atau -)<input id='voiceName' type='text' maxlength='32' autocapitalize='off'></label>
+        <label>Berkas audio (wav, mp3, m4a, mp4; maks 25 MB)<input id='voiceFile' type='file' accept='.wav,.mp3,.m4a,.mp4,audio/*,video/mp4'></label>
+        <label class='check'><input id='voiceConsent' type='checkbox'><span>Saya pemilik suara ini atau punya izin untuk menggunakannya.</span></label>
+        <button id='voiceUpload' type='button' class='primary'>Unggah ke storage privat</button>
+      </div>
     </section>
 
     <section id='tab-history' class='tab' hidden>
-      <h2>Riwayat job</h2>
-      <button id='refreshHistory' type='button'>Muat ulang</button>
+      <div class='section-head'>
+        <h2>Riwayat job</h2>
+        <button id='refreshHistory' type='button' class='chip'>Muat ulang</button>
+      </div>
+      <div id='historySkel' class='skel-list' hidden></div>
+      <div id='historyState' hidden></div>
       <ul id='historyList' class='list'></ul>
     </section>
 
     <section id='results'></section>
+
+    <nav class='bottom-nav' role='tablist' aria-label='Menu utama'>
+      <button type='button' role='tab' data-tab='render' aria-selected='true'><span class='pill'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4'/></svg></span><span>Render</span></button>
+      <button type='button' role='tab' data-tab='narration' aria-selected='false'><span class='pill'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M5 4h14M5 9h14M5 14h9M5 19h6'/></svg></span><span>Narasi</span></button>
+      <button type='button' role='tab' data-tab='voices' aria-selected='false'><span class='pill'><svg viewBox='0 0 24 24' aria-hidden='true'><rect x='9' y='3' width='6' height='11' rx='3'/><path d='M5 11a7 7 0 0 0 14 0M12 18v3'/></svg></span><span>Suara</span></button>
+      <button type='button' role='tab' data-tab='history' aria-selected='false'><span class='pill'><svg viewBox='0 0 24 24' aria-hidden='true'><circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/></svg></span><span>Riwayat</span></button>
+    </nav>
   </div>
 </main>
 <script src='app.js'></script>
 <script src='paste.js'></script>
 <script src='outputs.js'></script>
 <script src='narasi.js'></script>
+<script src='ui.js'></script>
 </body>
 </html>
