@@ -2,8 +2,8 @@
 
 // Hanya meng-cache berkas aplikasi (same-origin). Permintaan ke api.github.com tidak disentuh,
 // jadi token dan data job tidak pernah masuk cache.
-const CACHE = 'vds-v1';
-const SHELL = ['./', 'index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = 'vds-v2';
+const SHELL = ['./', 'index.html', 'app.js', 'paste.js', 'style.css', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
