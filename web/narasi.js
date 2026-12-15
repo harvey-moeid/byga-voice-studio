@@ -18,7 +18,7 @@
   function chunk(text, limit) {
     const out = [];
     let cur = '';
-    const parts = text.match(/.+?[.!?\u2026]+(?=\s|$)|.+$/g) || [text];
+    const parts = text.match(/.+?[.!?…]+(?=\s|$)|.+$/g) || [text];
     for (let s of parts) {
       s = clean(s);
       if (!s) continue;
@@ -72,7 +72,8 @@
     $('narApply').disabled = !p.lines.length;
     let msg = 'Belum ada teks.';
     if (p.lines.length) {
-      msg = p.chars + ' karakter, ' + p.paras + ' paragraf menjadi ' + p.lines.length + ' baris. Perkiraan audio ' + Math.round(p.chars / CHARS_PER_SEC) + ' detik (kasar).';
+      const longest = p.lines.reduce((a, l) => Math.max(a, l.text.length), 0);
+      msg = p.chars + ' karakter, ' + p.paras + ' paragraf menjadi ' + p.lines.length + ' baris. Perkiraan audio ' + Math.round(p.chars / CHARS_PER_SEC) + ' detik (kasar), baris terpanjang sekitar ' + Math.round(longest / CHARS_PER_SEC) + ' detik.';
       if (parts > 1) msg += ' Lebih dari ' + MAX_LINES + ' baris, jadi dibagi ' + parts + ' bagian yang dirender satu per satu.';
       if (!p.hasBlank && p.paras > 1) msg += ' Tidak ada baris kosong, jadi tiap baris baru dianggap paragraf baru.';
     }
