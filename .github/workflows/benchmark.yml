@@ -69,7 +69,9 @@ jobs:
           git remote add origin "$BACKEND_REPO"
           git fetch -q --depth 1 origin "$BACKEND_COMMIT"
           git checkout -q FETCH_HEAD
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF > ../cmake.log 2>&1 \
+          # F_NOCACHE hanya ada di macOS; -1 membuat fcntl ditolak tanpa efek di Linux
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF \
+            -DCMAKE_CXX_FLAGS="-DF_NOCACHE=-1" > ../cmake.log 2>&1 \
             || { tail -40 ../cmake.log; exit 1; }
           # Log build disimpan ke file; hanya error yang dicetak
           cmake --build build --target voxcpm2-cli -j"$(nproc)" > ../build.log 2>&1 || {
