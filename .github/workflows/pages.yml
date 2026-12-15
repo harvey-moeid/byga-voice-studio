@@ -5,7 +5,10 @@ name: pages
 on:
   workflow_dispatch:
 
+# actions: read diperlukan deploy-pages untuk membaca daftar artifact run ini.
+# Tanpa itu langkah deploy melaporkan "Found 0 artifact(s)" walau upload sukses.
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
