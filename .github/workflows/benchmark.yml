@@ -1,0 +1,125 @@
+name: benchmark-voxcpm2
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "ID job di repo storage (jobs/<job_id>/input.json)"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: benchmark-voxcpm2
+  cancel-in-progress: false
+
+env:
+  STORAGE_REPO: harvey-moeid/byga-voice-storage
+  BACKEND_REPO: https://github.com/tc-mb/llama.cpp-omni.git
+  BACKEND_COMMIT: 88bd37eb671f67cf8d747140ed100231756e0bc3
+  MODEL_REPO: DennisHuang648/VoxCPM2-GGUF   # pihak ketiga: hanya untuk benchmark
+  MODEL_REV: main                           # ganti dengan commit hash setelah run pertama
+  BASE_GGUF: VoxCPM2-BaseLM-Q8_0.gguf
+  ACOUSTIC_GGUF: VoxCPM2-Acoustic-F16.gguf
+
+jobs:
+  benchmark:
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Siapkan alat
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg time jq bc cmake build-essential >/dev/null
+          mkdir -p "$RUNNER_TEMP/work/out"
+          nproc; free -h; df -h /
+
+      - name: Ambil input privat
+        env:
+          GH_TOKEN: ${{ secrets.STORAGE_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { echo "job_id tidak valid"; exit 1; }
+          cd "$RUNNER_TEMP/work"
+          get() { gh api -H "Accept: application/vnd.github.raw+json" "repos/$STORAGE_REPO/contents/$1" > "$2"; }
+          get "jobs/$JOB_ID/input.json" input.json
+          SAMPLE=$(jq -er .sample input.json)
+          [[ "$SAMPLE" =~ ^voices/[A-Za-z0-9_-]+\.(wav|mp3|m4a)$ ]] || { echo "path sampel tidak valid"; exit 1; }
+          jq -e '.text | type == "string" and length > 0' input.json >/dev/null
+          get "$SAMPLE" sample.src
+          ffmpeg -v error -i sample.src -ac 1 -c:a pcm_s16le speaker.wav
+
+      - name: Build backend (CPU)
+        run: |
+          cd "$RUNNER_TEMP/work"
+          START=$(date +%s)
+          git init -q backend && cd backend
+          git remote add origin "$BACKEND_REPO"
+          git fetch -q --depth 1 origin "$BACKEND_COMMIT"
+          git checkout -q FETCH_HEAD
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF
+          cmake --build build --target voxcpm2-cli -j"$(nproc)"
+          echo "build_s=$(( $(date +%s) - START ))" >> ../out/metrics.txt
+          # Cek opsi thread yang tersedia
+          ./build/bin/voxcpm2-cli --help || true
+
+      - name: Unduh model
+        run: |
+          cd "$RUNNER_TEMP/work"
+          START=$(date +%s)
+          for f in "$BASE_GGUF" "$ACOUSTIC_GGUF"; do
+            curl -fsSL --retry 3 -o "$f" "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REV/$f"
+          done
+          echo "download_s=$(( $(date +%s) - START ))" >> out/metrics.txt
+          sha256sum "$BASE_GGUF" "$ACOUSTIC_GGUF" | tee out/model.sha256
+
+      - name: Generate dan ukur
+        run: |
+          cd "$RUNNER_TEMP/work"
+          TEXT=$(jq -r .text input.json)
+          START=$(date +%s.%N)
+          # Output CLI tidak dicetak ke log publik
+          /usr/bin/time -v -o out/time.txt \
+            backend/build/bin/voxcpm2-cli --cpu --seed 42 \
+            -t "$TEXT" -r speaker.wav -o out/output.wav \
+            "$BASE_GGUF" "$ACOUSTIC_GGUF" > out/cli.log 2>&1
+          END=$(date +%s.%N)
+          DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 out/output.wav)
+          GEN=$(echo "$END - $START" | bc)
+          PEAK_KB=$(awk -F': ' '/Maximum resident set size/ {print $2}' out/time.txt)
+          {
+            echo "total_generate_s=$GEN"      # termasuk memuat model
+            echo "audio_s=$DUR"
+            echo "rtf=$(echo "scale=2; $GEN / $DUR" | bc)"
+            echo "peak_ram_mb=$(( PEAK_KB / 1024 ))"
+            echo "disk_used=$(df -h --output=used / | tail -1 | tr -d ' ')"
+          } >> out/metrics.txt
+          ffmpeg -v error -i out/output.wav -b:a 160k out/output.mp3
+          cat out/metrics.txt
+
+      - name: Simpan hasil ke repo privat
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.STORAGE_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || exit 0
+          cd "$RUNNER_TEMP/work/out" 2>/dev/null || exit 0
+          # time.txt berisi baris perintah (termasuk teks), tidak diunggah
+          rm -f time.txt
+          for f in *; do
+            [[ -f "$f" ]] || continue
+            base64 -w0 "$f" > "$RUNNER_TEMP/b64"
+            jq -n --rawfile c "$RUNNER_TEMP/b64" --arg m "benchmark $JOB_ID: $f" \
+              '{message: $m, content: $c}' |
+              gh api -X PUT "repos/$STORAGE_REPO/contents/jobs/$JOB_ID/runs/$GITHUB_RUN_ID/$f" --input - --silent
+          done
+
+      - name: Bersihkan
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/work" "$RUNNER_TEMP/b64"
