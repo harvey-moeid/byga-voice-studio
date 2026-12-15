@@ -1,11 +1,13 @@
-# Voice Clone Dialogue Studio — PRD v1.2
+# Voice Clone Dialogue Studio — PRD v1.3
 
-Status: Tahap 1 dan 2 (benchmark) sudah dijalankan; menunggu penilaian kualitas suara dan keputusan API broker
+Status: Tahap 1 dan 2 (benchmark) sudah dijalankan; PWA opsi B sudah ter-deploy; menunggu penilaian kualitas suara dan keputusan API broker
 Platform: Android-first PWA
 Prioritas: Kualitas suara dan kecepatan seimbang
 Batas biaya: Gratis / free tier saja
 Engine kandidat: VoxCPM2 + llama.cpp-omni (CPU)
 Batas speaker: Maksimal 3 karakter
+
+Perubahan dari v1.2: PWA (editor dialog, tempel naskah, tab Narasi, tampilan Android, deploy Pages) sudah ada sehingga bagian 2, 6, dan 10 diperbarui; output SRT/JSON dan CI otomatis dicatat; opsi B API broker kini dipakai sementara di PWA tetapi keputusan final tetap terbuka.
 
 Perubahan dari v1.1: repositori sudah dibuat, bagian 8 dan 10 diperbarui dengan hasil benchmark aktual (bagian 12), dan opsi API broker dirinci ulang (bagian 6).
 
@@ -28,16 +30,17 @@ Seluruh proses generasi berjalan melalui GitHub Actions CPU. Tidak menggunakan V
 
 Fitur utama:
 
-1. PWA responsif untuk Android.
-2. Pengelolaan maksimal tiga profil suara.
+1. PWA responsif untuk Android. *(ada; navigasi bawah, mode terang/gelap, service worker)*
+2. Pengelolaan maksimal tiga profil suara. *(ada, tab Suara)*
 3. Upload dan validasi sampel audio.
-4. Editor dialog dengan identitas speaker per baris.
+4. Editor dialog dengan identitas speaker per baris, termasuk tempel naskah sekaligus. *(ada)*
 5. Pengaturan jeda antarkalimat.
 6. Generasi suara per giliran dialog.
 7. Penyambungan audio menggunakan FFmpeg.
-8. Riwayat render dan unduh hasil.
+8. Riwayat render dan unduh hasil (MP3, WAV, SRT, JSON). *(ada, tab Riwayat)*
 9. Status pekerjaan: queued, running, completed, failed.
 10. Penghapusan profil dan hasil audio.
+11. Mode Narasi: satu suara, teks panjang dipecah otomatis per kalimat menjadi baris render, dibagi menjadi Bagian (maks 20 baris per Bagian). *(ada; penggabungan antar Bagian belum)*
 
 Di luar ruang lingkup v1:
 
@@ -114,9 +117,9 @@ VoxCPM2 tidak diasumsikan memiliki fitur native untuk percakapan tiga pembicara.
 6. Susun semua segmen berdasarkan urutan dialog.
 7. Normalisasi volume (loudnorm) dan tambahkan jeda sesuai konfigurasi.
 8. Gabungkan menjadi satu file WAV.
-9. Buat versi MP3 (160 kbps).
+9. Buat versi MP3 (160 kbps), serta berkas SRT dan JSON.
 
-Konsistensi identitas suara ketika berpindah karakter harus diuji, bukan diasumsikan (belum dinilai; lihat bagian 12).
+Konsistensi identitas suara ketika berpindah karakter harus diuji, bukan diasumsikan (belum dinilai; lihat bagian 12). Rubrik penilaian ada di `PANDUAN-SUARA.md`.
 
 ## 6. Arsitektur
 
@@ -124,17 +127,17 @@ Konsistensi identitas suara ketika berpindah karakter harus diuji, bukan diasums
 
 | Repo | Visibilitas | Isi |
 |---|---|---|
-| `harvey-moeid/byga-voice-studio` | Publik | Workflow GitHub Actions, dokumentasi; nanti PWA, editor dialog, parser/validator |
+| `harvey-moeid/byga-voice-studio` | Publik | Workflow GitHub Actions, PWA (`web/`), tes (`tests/`), dokumentasi |
 | `harvey-moeid/byga-voice-storage` | Privat | `voices/` (sampel suara), `jobs/<job_id>/input.json`, hasil di `jobs/<job_id>/runs/<run_id>/` |
 
-### Alur pemrosesan (saat ini, tanpa PWA)
+### Alur pemrosesan (saat ini)
 
 ```
-Dispatch manual (owner)
+PWA (opsi B, token di memori) atau dispatch manual (owner)
     -> prepare   : validasi input.json, buat daftar baris
     -> build     : build backend + unduh model (cache Actions)
     -> gen[0..n] : satu runner per baris (maks 6 paralel), segmen disimpan ke repo storage privat
-    -> merge     : normalisasi, jeda, gabung, WAV + MP3 + metrics, simpan ke repo storage privat
+    -> merge     : normalisasi, jeda, gabung, WAV + MP3 + SRT + JSON + metrics, simpan ke repo storage privat
 ```
 
 Target akhir: Android PWA -> API broker -> workflow_dispatch -> hasil di storage privat -> PWA menampilkan status dan tautan unduh.
@@ -146,7 +149,7 @@ PWA statis tidak boleh menyimpan GitHub Personal Access Token di source code, fi
 Opsi:
 
 - **A. Cloudflare Worker Free** sebagai perantara: token disimpan sebagai secret di Worker. Direkomendasikan di PRD v1.1.
-- **B. PAT fine-grained dimasukkan manual per sesi, hanya di memori** (tanpa Worker): Resource owner akun sendiri; akses hanya repo studio; izin `Actions: Read and write`; masa berlaku sesingkat praktis; tombol logout menghapus token dari memori; token tidak pernah masuk log. Risiko tersisa: token bisa dicuri bila halaman terkena XSS atau perangkat terkompromi. Catatan: memantau status dan mengambil hasil dari repo privat memerlukan izin baca tambahan pada repo storage (izin `Contents: Read`), sehingga cakupan token lebih luas dari sekadar menjalankan workflow.
+- **B. PAT fine-grained dimasukkan manual per sesi, hanya di memori** (tanpa Worker): Resource owner akun sendiri; akses hanya repo studio; izin `Actions: Read and write`; masa berlaku sesingkat praktis; tombol logout menghapus token dari memori; token tidak pernah masuk log. Risiko tersisa: token bisa dicuri bila halaman terkena XSS atau perangkat terkompromi. Catatan: memantau status dan mengambil hasil dari repo privat memerlukan izin baca tambahan pada repo storage (izin `Contents: Read`), sehingga cakupan token lebih luas dari sekadar menjalankan workflow. **Status: dipakai sementara oleh PWA saat ini.**
 - **C. Manual lewat GitHub** (tanpa PWA yang memanggil API).
 
 Desain final integrasi PWA menunggu keputusan ini.
@@ -168,6 +171,7 @@ Ketentuan wajib:
 - Log tidak boleh mencetak token, audio, atau kredensial.
 - File sementara dihapus setelah pekerjaan selesai.
 - Profil suara hanya untuk suara milik pengguna atau yang telah memperoleh izin.
+- CI (`ci.yml`) berjalan tanpa secret dan hanya `contents: read`; tes otomatis (`tests/`) memeriksa sintaks, aturan keamanan, struktur PWA, konsistensi konstanta, pemecah teks, dan aturan workflow, ditambah actionlint.
 
 Status retensi: hasil disimpan sebagai commit di repo storage privat. Batas ukuran dan kuota untuk volume besar belum diuji.
 
@@ -202,10 +206,10 @@ Tidak ada klaim kualitas studio atau performa real-time sebelum pengujian subjek
 | 1 | Benchmark CPU satu speaker | Selesai (RTF 4,87) |
 | 2 | Uji tiga speaker | Teknis selesai; kualitas belum dinilai; RTF ~10 |
 | 2b | Optimasi kecepatan (tuning, paralel per baris) | Berjalan |
-| 3 | Finalisasi arsitektur penyimpanan dan autentikasi | Menunggu keputusan broker |
-| 4 | PWA dan editor dialog | Belum dimulai |
-| 5 | Workflow render otomatis dari PWA | Workflow ada (dispatch manual); integrasi belum |
-| 6 | Integrasi, keamanan, pengujian akhir | Belum dimulai |
+| 3 | Finalisasi arsitektur penyimpanan dan autentikasi | Menunggu keputusan broker (opsi B dipakai sementara) |
+| 4 | PWA dan editor dialog | Sebagian besar selesai (editor, tempel naskah, Narasi, tampilan Android, Pages); uji di perangkat nyata dan penggabungan Bagian narasi belum |
+| 5 | Workflow render otomatis dari PWA | Workflow ada; PWA memicu lewat opsi B; integrasi final menunggu keputusan broker |
+| 6 | Integrasi, keamanan, pengujian akhir | Dimulai (CI tes + actionlint); pengujian akhir belum |
 
 ## 11. Gerbang Persetujuan
 
