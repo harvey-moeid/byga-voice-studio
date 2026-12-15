@@ -46,13 +46,20 @@ jobs:
         run: |
           [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { echo "job_id tidak valid"; exit 1; }
           cd "$RUNNER_TEMP/work"
-          get() { gh api -H "Accept: application/vnd.github.raw+json" "repos/$STORAGE_REPO/contents/$1" > "$2"; }
+          # curl, bukan gh api: gh gagal pada file biner
+          get() {
+            curl -fsSL --retry 3 -o "$2" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github.raw+json" \
+              "https://api.github.com/repos/$STORAGE_REPO/contents/$1"
+          }
           get "jobs/$JOB_ID/input.json" input.json
           SAMPLE=$(jq -er .sample input.json)
           [[ "$SAMPLE" =~ ^voices/[A-Za-z0-9_-]+\.(wav|mp3|m4a)$ ]] || { echo "path sampel tidak valid"; exit 1; }
           jq -e '.text | type == "string" and length > 0' input.json >/dev/null
           get "$SAMPLE" sample.src
           ffmpeg -v error -i sample.src -ac 1 -c:a pcm_s16le speaker.wav
+          echo "sample_s=$(ffprobe -v error -show_entries format=duration -of csv=p=0 speaker.wav)" >> out/metrics.txt
 
       - name: Build backend (CPU)
         run: |
