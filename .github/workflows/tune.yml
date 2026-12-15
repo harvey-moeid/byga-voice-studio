@@ -1,0 +1,128 @@
+name: tune-voxcpm2
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "ID job di repo storage (jobs/<job_id>/input.json)"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: tune-voxcpm2
+  cancel-in-progress: false
+
+env:
+  STORAGE_REPO: harvey-moeid/byga-voice-storage
+  BACKEND_REPO: https://github.com/tc-mb/llama.cpp-omni.git
+  BACKEND_COMMIT: 88bd37eb671f67cf8d747140ed100231756e0bc3
+  MODEL_REPO: DennisHuang648/VoxCPM2-GGUF   # pihak ketiga: hanya untuk uji
+  MODEL_REV: main
+  BASE_GGUF: VoxCPM2-BaseLM-Q8_0.gguf
+  ACOUSTIC_GGUF: VoxCPM2-Acoustic-F16.gguf
+  BASE_SHA: 0113177abd11303503bf0b705e1613ec5f0a8508cc74a7dfd0f99312b962a962
+  ACOUSTIC_SHA: 5bde898488ad635ff55d24da53543768fa33d5e5cdc538ce190e5ef831038e85
+
+jobs:
+  tune:
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Siapkan alat
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg time jq bc cmake build-essential >/dev/null
+          mkdir -p "$RUNNER_TEMP/work/out"
+
+      - name: Ambil input
+        env:
+          GH_TOKEN: ${{ secrets.STORAGE_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { echo "job_id tidak valid"; exit 1; }
+          cd "$RUNNER_TEMP/work"
+          get() {
+            curl -fsSL --retry 3 -o "$2" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github.raw+json" \
+              "https://api.github.com/repos/$STORAGE_REPO/contents/$1"
+          }
+          get "jobs/$JOB_ID/input.json" input.json
+          jq -e '(.text | type == "string" and length > 0)
+            and (.variants | type == "array" and length >= 1 and length <= 8)' input.json >/dev/null \
+            || { echo "input.json tidak valid"; exit 1; }
+          REF=$(jq -r '.ref_seconds // 8' input.json)
+          [[ "$REF" =~ ^([3-9]|1[0-9]|20)$ ]] || { echo "ref_seconds tidak valid"; exit 1; }
+          SAMPLE=$(jq -er .sample input.json)
+          [[ "$SAMPLE" =~ ^voices/[A-Za-z0-9_-]+\.(wav|mp3|m4a|mp4)$ ]] || { echo "path sampel tidak valid"; exit 1; }
+          get "$SAMPLE" sample.src
+          ffmpeg -nostdin -v error -y -i sample.src -vn -t "$REF" -ac 1 -c:a pcm_s16le ref.wav
+
+      - name: Build backend (CPU)
+        run: |
+          cd "$RUNNER_TEMP/work"
+          git init -q backend && cd backend
+          git remote add origin "$BACKEND_REPO"
+          git fetch -q --depth 1 origin "$BACKEND_COMMIT"
+          git checkout -q FETCH_HEAD
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF \
+            -DCMAKE_CXX_FLAGS="-DF_NOCACHE=-1" > ../cmake.log 2>&1 \
+            || { tail -40 ../cmake.log; exit 1; }
+          cmake --build build --target voxcpm2-cli -j"$(nproc)" > ../build.log 2>&1 || {
+            grep -nE -A4 '(error:|fatal error|\*\*\*)' ../build.log | head -60
+            exit 1
+          }
+
+      - name: Unduh dan verifikasi model
+        run: |
+          cd "$RUNNER_TEMP/work"
+          for f in "$BASE_GGUF" "$ACOUSTIC_GGUF"; do
+            curl -fsSL --retry 3 -o "$f" "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REV/$f"
+          done
+          printf '%s  %s\n' "$BASE_SHA" "$BASE_GGUF" "$ACOUSTIC_SHA" "$ACOUSTIC_GGUF" | sha256sum -c -
+
+      - name: Jalankan variasi
+        run: |
+          cd "$RUNNER_TEMP/work"
+          TEXT=$(jq -r .text input.json)
+          jq -r '.variants[] | "\(.name) \(.timesteps // 10) \(.cfg // 2.0)"' input.json > variants.txt
+          while read -r NAME TS CFG; do
+            [[ "$NAME" =~ ^[a-z0-9_-]{1,32}$ ]] || { echo "nama variasi tidak valid"; exit 1; }
+            [[ "$TS" =~ ^([1-9]|1[0-9]|20)$ ]] || { echo "timesteps tidak valid"; exit 1; }
+            [[ "$CFG" =~ ^[0-5](\.[0-9])?$ ]] || { echo "cfg tidak valid"; exit 1; }
+            START=$(date +%s.%N)
+            backend/build/bin/voxcpm2-cli --cpu --seed 42 --timesteps "$TS" --cfg "$CFG" \
+              -t "$TEXT" -r ref.wav -o "raw_$NAME.wav" \
+              "$BASE_GGUF" "$ACOUSTIC_GGUF" > "out/cli_$NAME.log" 2>&1
+            GEN=$(echo "$(date +%s.%N) - $START" | bc)
+            DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "raw_$NAME.wav")
+            echo "$NAME timesteps=$TS cfg=$CFG gen_s=$GEN audio_s=$DUR rtf=$(echo "scale=2; $GEN / $DUR" | bc)" >> out/metrics.txt
+            ffmpeg -nostdin -v error -i "raw_$NAME.wav" -af "loudnorm=I=-16:TP=-1.5:LRA=11" -ar 48000 -b:a 128k "out/$NAME.mp3"
+          done < variants.txt
+          cat out/metrics.txt
+
+      - name: Simpan hasil ke repo privat
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.STORAGE_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || exit 0
+          cd "$RUNNER_TEMP/work/out" 2>/dev/null || exit 0
+          for f in *; do
+            [[ -f "$f" ]] || continue
+            base64 -w0 "$f" > "$RUNNER_TEMP/b64"
+            jq -n --rawfile c "$RUNNER_TEMP/b64" --arg m "tune $JOB_ID: $f" \
+              '{message: $m, content: $c}' |
+              gh api -X PUT "repos/$STORAGE_REPO/contents/jobs/$JOB_ID/runs/$GITHUB_RUN_ID/$f" --input - --silent
+          done
+
+      - name: Bersihkan
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/work" "$RUNNER_TEMP/b64"
