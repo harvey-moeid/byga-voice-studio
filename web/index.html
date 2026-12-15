@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang='id'>
+<head>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<meta http-equiv='Content-Security-Policy' content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src https://api.github.com; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name='referrer' content='no-referrer'>
+<meta name='theme-color' content='#14532d'>
+<title>Voice Dialogue Studio</title>
+<link rel='manifest' href='manifest.webmanifest'>
+<link rel='icon' href='icon.svg' type='image/svg+xml'>
+<link rel='stylesheet' href='style.css'>
+</head>
+<body>
+<header>
+  <h1>Voice Dialogue Studio</h1>
+  <button id='logout' type='button' hidden>Keluar</button>
+</header>
+<p id='msg' role='status' aria-live='polite'></p>
+<main>
+  <section id='login'>
+    <h2>Masuk</h2>
+    <p>Tempel GitHub fine-grained token. Token hanya disimpan di memori halaman ini. Token hilang saat Anda keluar, memuat ulang atau menutup halaman, atau setelah 30 menit tanpa aktivitas.</p>
+    <label for='token'>GitHub token</label>
+    <input id='token' type='password' autocomplete='off' autocapitalize='off' spellcheck='false'>
+    <button id='loginBtn' type='button'>Masuk</button>
+    <details>
+      <summary>Izin token yang dibutuhkan</summary>
+      <ul>
+        <li>Resource owner: akun Anda. Repository access: hanya <code>byga-voice-studio</code> dan <code>byga-voice-storage</code>.</li>
+        <li>Repo studio: Actions, Read and write.</li>
+        <li>Repo storage: Contents, Read and write.</li>
+        <li>Pilih masa berlaku sesingkat yang praktis. Jangan pakai token klasik atau token dengan akses ke semua repo.</li>
+      </ul>
+    </details>
+  </section>
+
+  <div id='app' hidden>
+    <nav role='tablist' class='tabs'>
+      <button type='button' role='tab' data-tab='render' aria-selected='true'>Render</button>
+      <button type='button' role='tab' data-tab='voices' aria-selected='false'>Suara</button>
+      <button type='button' role='tab' data-tab='history' aria-selected='false'>Riwayat</button>
+    </nav>
+
+    <section id='tab-render' class='tab'>
+      <h2>Karakter</h2>
+      <div id='speakers'></div>
+      <button id='addSpeaker' type='button'>+ Karakter</button>
+
+      <h2>Dialog</h2>
+      <div id='lines'></div>
+      <button id='addLine' type='button'>+ Baris</button>
+
+      <h2>Pengaturan</h2>
+      <div class='grid'>
+        <label>Durasi sampel referensi (detik, 3-20)<input id='ref' type='number' min='3' max='20' step='1'></label>
+        <label>Timesteps (1-20)<input id='ts' type='number' min='1' max='20' step='1'></label>
+        <label>CFG (0-5)<input id='cfg' type='number' min='0' max='5' step='0.1'></label>
+      </div>
+      <button id='render' type='button' class='primary'>Render dialog</button>
+      <div id='status' class='status' aria-live='polite'></div>
+    </section>
+
+    <section id='tab-voices' class='tab' hidden>
+      <h2>Profil suara (maks 3)</h2>
+      <ul id='voiceList' class='list'></ul>
+      <h3>Tambah atau ganti sampel</h3>
+      <label>Nama profil (huruf, angka, _ atau -)<input id='voiceName' type='text' maxlength='32'></label>
+      <label>Berkas audio (wav, mp3, m4a, mp4; maks 25 MB)<input id='voiceFile' type='file' accept='.wav,.mp3,.m4a,.mp4,audio/*,video/mp4'></label>
+      <label class='check'><input id='voiceConsent' type='checkbox'> Saya pemilik suara ini atau punya izin untuk menggunakannya.</label>
+      <button id='voiceUpload' type='button'>Unggah ke storage privat</button>
+    </section>
+
+    <section id='tab-history' class='tab' hidden>
+      <h2>Riwayat job</h2>
+      <button id='refreshHistory' type='button'>Muat ulang</button>
+      <ul id='historyList' class='list'></ul>
+    </section>
+
+    <section id='results'></section>
+  </div>
+</main>
+<script src='app.js'></script>
+</body>
+</html>
