@@ -271,6 +271,7 @@ jobs:
           get "jobs/$JOB_ID/input.json" input.json
           N=$(jq '.dialogue | length' input.json)
           : > list.txt
+          : > timing.tsv
           SUM_GEN=0; PEAK=0; MIN_START=""; MAX_END=0
           for ((i = 0; i < N; i++)); do
             ID=$(printf '%02d' "$i")
@@ -294,9 +295,116 @@ jobs:
               -af "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad=pad_dur=${PAUSE}ms" \
               -ar 48000 -ac 1 -c:a pcm_s16le "seg/$ID.wav"
             echo "file 'seg/$ID.wav'" >> list.txt
+            DN=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "seg/$ID.wav")
+            echo "$i $DN $PAUSE" >> timing.tsv
           done
           ffmpeg -nostdin -v error -f concat -safe 0 -i list.txt -c copy out/output.wav
           ffmpeg -nostdin -v error -i out/output.wav -b:a 160k out/output.mp3
+          # SRT dan JSON: waktu tiap baris dari durasi audio sebenarnya (setelah normalisasi dan jeda)
+          JOB_ID="$JOB_ID" python3 - <<'PY' || echo "::warning::gagal membuat output.srt/output.json"
+          import json
+          import os
+          import re
+          import textwrap
+
+          MAX_CUE = 84  # karakter maksimal per cue SRT
+          WRAP = 42     # lebar minimal baris di dalam satu cue (cue panjang dibagi rata jadi 2 baris)
+
+          inp = json.load(open('input.json', encoding='utf-8'))
+          rows = []
+          for ln in open('timing.tsv', encoding='utf-8'):
+              i, tot, pause = ln.split()
+              rows.append((int(i), float(tot), int(pause)))
+
+
+          def split_cues(text):
+              sents = [s.strip() for s in re.findall(r'.+?[.!?\u2026]+(?=\s|$)|.+$', text) if s.strip()]
+              cues = []
+              cur = ''
+              for s in sents:
+                  while len(s) > MAX_CUE:
+                      cut = s.rfind(' ', 0, MAX_CUE)
+                      if cut < 1:
+                          cut = MAX_CUE
+                      if cur:
+                          cues.append(cur)
+                          cur = ''
+                      cues.append(s[:cut].strip())
+                      s = s[cut:].strip()
+                  if not s:
+                      continue
+                  if cur and len(cur) + 1 + len(s) > MAX_CUE:
+                      cues.append(cur)
+                      cur = ''
+                  cur = cur + ' ' + s if cur else s
+              if cur:
+                  cues.append(cur)
+              return cues
+
+
+          def ts(sec):
+              ms = int(round(sec * 1000))
+              h, ms = divmod(ms, 3600000)
+              m, ms = divmod(ms, 60000)
+              s, ms = divmod(ms, 1000)
+              return '%02d:%02d:%02d,%03d' % (h, m, s, ms)
+
+
+          t = 0.0
+          n = 0
+          lines = []
+          srt = []
+          for i, tot, pause in rows:
+              d = inp['dialogue'][i]
+              speech = max(tot - pause / 1000.0, 0.0)
+              start = t
+              end = t + speech
+              text = ' '.join(d['text'].split())
+              cues = split_cues(text)
+              total = sum(len(c) for c in cues) or 1
+              acc = 0
+              out = []
+              for c in cues:
+                  a = start + speech * acc / total
+                  acc += len(c)
+                  b = start + speech * acc / total
+                  n += 1
+                  out.append({'start_s': round(a, 3), 'end_s': round(b, 3), 'text': c})
+                  srt.append('%d\n%s --> %s\n%s\n' % (n, ts(a), ts(b), textwrap.fill(c, max(WRAP, len(c) // 2 + 12))))
+              lines.append({
+                  'index': i,
+                  'speaker': d['speaker'],
+                  'text': text,
+                  'start_s': round(start, 3),
+                  'end_s': round(end, 3),
+                  'duration_s': round(speech, 3),
+                  'pause_after_ms': pause,
+                  'cues': out,
+              })
+              t += tot
+
+          doc = {
+              'job_id': os.environ.get('JOB_ID'),
+              'run_id': os.environ.get('GITHUB_RUN_ID'),
+              'language': inp.get('language', 'id'),
+              'duration_s': round(t, 3),
+              'settings': {
+                  'ref_seconds': inp.get('ref_seconds', 20),
+                  'timesteps': inp.get('timesteps'),
+                  'cfg': inp.get('cfg'),
+                  'seed': 42,
+              },
+              'voices': inp.get('voices', {}),
+              'timing_note': 'start_s/end_s per baris dihitung dari durasi audio sebenarnya (akurat). Waktu cue di dalam satu baris adalah perkiraan proporsional jumlah karakter.',
+              'lines': lines,
+          }
+          with open('out/output.json', 'w', encoding='utf-8') as f:
+              json.dump(doc, f, ensure_ascii=False, indent=2)
+              f.write('\n')
+          with open('out/output.srt', 'w', encoding='utf-8') as f:
+              f.write('\n'.join(srt))
+          print('srt_cues=%d json_lines=%d total_s=%.3f' % (n, len(lines), t))
+          PY
           AUDIO=$(ffprobe -v error -show_entries format=duration -of csv=p=0 out/output.wav)
           WALL=$(echo "$MAX_END - $MIN_START" | bc)
           {
