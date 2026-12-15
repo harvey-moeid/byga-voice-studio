@@ -1,0 +1,41 @@
+name: ci
+
+# Pemeriksaan otomatis untuk PR dan push ke main. Hanya membaca repo dan tidak memakai secret,
+# jadi aman dijalankan untuk PR dari fork. Tidak menjalankan render atau deploy.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Versi Node
+        run: node --version
+      - name: Tes (sintaks, keamanan, PWA, konsistensi konstanta, pemecah teks, aturan workflow)
+        run: node --test tests/*.test.mjs
+
+  actionlint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: actionlint (sintaks workflow, ekspresi, dan shellcheck pada blok run)
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          "$(go env GOPATH)/bin/actionlint" -color

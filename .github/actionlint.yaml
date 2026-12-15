@@ -1,0 +1,9 @@
+# Konfigurasi actionlint (dipakai ci.yml).
+paths:
+  .github/workflows/dialog-parallel.yml:
+    ignore:
+      # `concurrency.queue: max` fitur resmi GitHub sejak 7 Mei 2026
+      # (github.blog/changelog/2026-05-07-github-actions-concurrency-groups-now-allow-larger-queues),
+      # tetapi actionlint 1.7.x belum mengenalnya. Hapus aturan ini setelah actionlint yang
+      # dipakai di ci.yml mendukung kunci `queue`.
+      - 'unexpected key "queue" for "concurrency" section.*'
