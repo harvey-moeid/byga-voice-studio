@@ -54,6 +54,7 @@ test('pages.yml: regresi deploy-pages "Found 0 artifact(s)"', () => {
 test('dialog-parallel.yml: backend dan model di-pin', () => {
   const s = src['dialog-parallel.yml'];
   assert.match(s, /BACKEND_COMMIT:\s*[0-9a-f]{40}\b/);
+  assert.match(s, /MODEL_REV:\s*[0-9a-f]{40}\b/, 'MODEL_REV harus hash commit 40 hex, bukan nama cabang seperti main');
   assert.match(s, /BASE_SHA:\s*[0-9a-f]{64}\b/);
   assert.match(s, /ACOUSTIC_SHA:\s*[0-9a-f]{64}\b/);
   assert.match(s, /^permissions:\s*\{\}/m, 'harus permissions: {}');

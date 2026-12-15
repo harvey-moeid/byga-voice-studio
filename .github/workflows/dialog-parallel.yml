@@ -22,7 +22,10 @@ env:
   BACKEND_REPO: https://github.com/tc-mb/llama.cpp-omni.git
   BACKEND_COMMIT: 88bd37eb671f67cf8d747140ed100231756e0bc3
   MODEL_REPO: DennisHuang648/VoxCPM2-GGUF   # pihak ketiga: hanya untuk uji
-  MODEL_REV: main
+  # Revisi dipin ke hash commit (bukan `main`) supaya berkas model tidak berubah diam-diam.
+  # Hash ini diverifikasi 2026-12-15: BaseLM-Q8_0 dan Acoustic-F16 pada revisi ini cocok dengan
+  # BASE_SHA dan ACOUSTIC_SHA di bawah. Saat mengganti revisi, perbarui kedua SHA256 dan versi cache.
+  MODEL_REV: 169f64d8b98bbaab1761e4ca3a83e6af653456cc
   BASE_GGUF: VoxCPM2-BaseLM-Q8_0.gguf
   ACOUSTIC_GGUF: VoxCPM2-Acoustic-F16.gguf
   BASE_SHA: 0113177abd11303503bf0b705e1613ec5f0a8508cc74a7dfd0f99312b962a962
