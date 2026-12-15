@@ -81,6 +81,7 @@ Aturan validasi yang diterapkan workflow:
 - `dialogue`: 1–20 baris; setiap baris punya `speaker` yang terdaftar di `voices`, `text` tidak kosong, `pause_after_ms` bilangan bulat 0–5000.
 - `ref_seconds`: 3–20 (durasi maksimal sampel referensi yang dipakai; bawaan 20).
 - `timesteps` (opsional): bilangan bulat 1–20. `cfg` (opsional): 0–5.
+- `ref_texts` (opsional): objek `{ "<speaker>": "transkrip" }`. Kunci harus ada di `voices`; nilai string 1–300 karakter setelah spasi dirapikan. Karakter yang punya transkrip dikloning dengan mode prompt (`--prompt-wav` + `--prompt-text`); karakter tanpa transkrip memakai mode referensi biasa (`-r`). Transkrip harus sama persis dengan ucapan di sampel setelah dipotong `ref_seconds`.
 - Sistem menolak referensi speaker yang belum memiliki profil suara.
 
 ## 4. Audit dan Kandidat Engine
