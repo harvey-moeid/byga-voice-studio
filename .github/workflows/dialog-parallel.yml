@@ -61,6 +61,11 @@ jobs:
               and ((.pause_after_ms // 0) | type == "number" and . >= 0 and . <= 5000 and . == floor)))
             and ((.timesteps // 10) | type == "number" and . >= 1 and . <= 20 and . == floor)
             and ((.cfg // 2) | type == "number" and . >= 0 and . <= 5)
+            and ((.ref_texts // {}) | type == "object")
+            and (.voices as $v | (.ref_texts // {}) | to_entries | all(.[];
+              ($v[.key] != null)
+              and (.value | type == "string"
+                and (gsub("\\s+"; " ") | gsub("^ +| +$"; "") | length >= 1 and length <= 300))))
           ' input.json >/dev/null || { echo "input.json tidak valid"; exit 1; }
           REF=$(jq -r '.ref_seconds // 20' input.json)
           [[ "$REF" =~ ^([3-9]|1[0-9]|20)$ ]] || { echo "ref_seconds tidak valid"; exit 1; }
@@ -202,10 +207,23 @@ jobs:
             [[ "$CFG" =~ ^[0-5](\.[0-9])?$ ]] || { echo "cfg tidak valid"; exit 1; }
             ARGS+=(--cfg "$CFG")
           fi
+          # Mode kloning per karakter. Bila ada transkrip (ref_texts), pakai mode prompt:
+          # --prompt-wav + --prompt-text. Keduanya harus dipakai bersama: bila hanya salah satu
+          # terisi, CLI diam-diam jatuh ke mode lain, dan -r diabaikan bila keduanya ada.
+          # Tanpa transkrip, pakai mode referensi biasa (-r).
+          NAME=$(jq -er ".dialogue[$IDX].speaker" input.json)
+          REF_TEXT=$(jq -r --arg n "$NAME" '(.ref_texts[$n] // "") | gsub("\\s+"; " ") | gsub("^ +| +$"; "")' input.json)
+          if [[ -n "$REF_TEXT" ]]; then
+            MODE=prompt
+            CLONE=(--prompt-wav ref.wav --prompt-text "$REF_TEXT")
+          else
+            MODE=ref
+            CLONE=(-r ref.wav)
+          fi
           START=$(date +%s.%N)
           /usr/bin/time -f '%M' -o rss.txt \
             "$VOX/backend/build/bin/voxcpm2-cli" --cpu --seed 42 "${ARGS[@]}" \
-            -t "$TEXT" -r ref.wav -o "out/raw_$ID.wav" \
+            -t "$TEXT" "${CLONE[@]}" -o "out/raw_$ID.wav" \
             "$VOX/models/$BASE_GGUF" "$VOX/models/$ACOUSTIC_GGUF" > "out/cli_$ID.log" 2>&1
           END=$(date +%s.%N)
           DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "out/raw_$ID.wav")
@@ -214,6 +232,8 @@ jobs:
             echo "end=$END"
             echo "gen_s=$(echo "$END - $START" | bc)"
             echo "audio_s=$DUR"
+            echo "mode=$MODE"
+            echo "ref_s=$(ffprobe -v error -show_entries format=duration -of csv=p=0 ref.wav)"
             echo "peak_kb=$(tail -1 rss.txt)"
             echo "cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)"
           } > "out/metrics_$ID.txt"
@@ -299,11 +319,12 @@ jobs:
             S=$(val "seg/metrics_$ID.txt" start)
             E=$(val "seg/metrics_$ID.txt" end)
             CPU=$(val "seg/metrics_$ID.txt" cpu)
+            MODE=$(val "seg/metrics_$ID.txt" mode)
             SUM_GEN=$(echo "$SUM_GEN + $GEN" | bc)
             (( KB > PEAK )) && PEAK=$KB
             if [[ -z "$MIN_START" ]] || (( $(echo "$S < $MIN_START" | bc) )); then MIN_START=$S; fi
             if (( $(echo "$E > $MAX_END" | bc) )); then MAX_END=$E; fi
-            echo "line_${ID}_${NAME}: gen_s=$GEN audio_s=$DUR rtf=$(echo "scale=2; $GEN / $DUR" | bc) cpu=$CPU" >> out/metrics.txt
+            echo "line_${ID}_${NAME}: gen_s=$GEN audio_s=$DUR rtf=$(echo "scale=2; $GEN / $DUR" | bc) mode=${MODE:-ref} cpu=$CPU" >> out/metrics.txt
             ffmpeg -nostdin -v error -i "seg/raw_$ID.wav" \
               -af "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad=pad_dur=${PAUSE}ms" \
               -ar 48000 -ac 1 -c:a pcm_s16le "seg/$ID.wav"
@@ -406,6 +427,7 @@ jobs:
                   'timesteps': inp.get('timesteps'),
                   'cfg': inp.get('cfg'),
                   'seed': 42,
+                  'prompt_text_voices': sorted((inp.get('ref_texts') or {}).keys()),
               },
               'voices': inp.get('voices', {}),
               'timing_note': 'start_s/end_s per baris dihitung dari durasi audio sebenarnya (akurat). Waktu cue di dalam satu baris adalah perkiraan proporsional jumlah karakter.',
