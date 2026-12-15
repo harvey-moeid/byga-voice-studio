@@ -60,7 +60,7 @@ jobs:
             and (.voices as $v | all(.dialogue[];
               (.speaker | type == "string") and ($v[.speaker] != null)
               and (.text | type == "string" and length > 0)
-              and ((.pause_after_ms // 0) | type == "number" and . >= 0 and . <= 5000)))
+              and ((.pause_after_ms // 0) | type == "number" and . >= 0 and . <= 5000 and . == floor)))
           ' input.json >/dev/null || { echo "input.json tidak valid"; exit 1; }
           jq -r '.voices | to_entries[] | "\(.key) \(.value)"' input.json > voices.txt
           while read -r NAME SAMPLE; do
@@ -120,7 +120,7 @@ jobs:
             echo "line_${ID}_${NAME}: gen_s=$GEN audio_s=$DUR rtf=$(echo "scale=2; $GEN / $DUR" | bc)" >> out/metrics.txt
             # Samakan volume tiap speaker, lalu tambahkan jeda
             ffmpeg -nostdin -v error -i "seg/raw_$ID.wav" \
-              -af "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad=pad_dur=$(echo "scale=3; $PAUSE / 1000" | bc)" \
+              -af "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad=pad_dur=${PAUSE}ms" \
               -ar 48000 -ac 1 -c:a pcm_s16le "seg/$ID.wav"
             echo "file 'seg/$ID.wav'" >> list.txt
           done
