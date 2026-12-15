@@ -1,0 +1,325 @@
+name: dialog-parallel
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "ID job di repo storage (jobs/<job_id>/input.json)"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: dialog-parallel
+  cancel-in-progress: false
+
+env:
+  STORAGE_REPO: harvey-moeid/byga-voice-storage
+  BACKEND_REPO: https://github.com/tc-mb/llama.cpp-omni.git
+  BACKEND_COMMIT: 88bd37eb671f67cf8d747140ed100231756e0bc3
+  MODEL_REPO: DennisHuang648/VoxCPM2-GGUF   # pihak ketiga: hanya untuk uji
+  MODEL_REV: main
+  BASE_GGUF: VoxCPM2-BaseLM-Q8_0.gguf
+  ACOUSTIC_GGUF: VoxCPM2-Acoustic-F16.gguf
+  BASE_SHA: 0113177abd11303503bf0b705e1613ec5f0a8508cc74a7dfd0f99312b962a962
+  ACOUSTIC_SHA: 5bde898488ad635ff55d24da53543768fa33d5e5cdc538ce190e5ef831038e85
+  VOX: /home/runner/vox
+
+jobs:
+  # 1. Validasi input dan tentukan daftar baris untuk matrix
+  prepare:
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      idx: ${{ steps.p.outputs.idx }}
+    steps:
+      - name: Validasi naskah
+        id: p
+        env:
+          GH_TOKEN: ${{ secrets.STORAGE_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { echo "job_id tidak valid"; exit 1; }
+          curl -fsSL --retry 3 -o input.json \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github.raw+json" \
+            "https://api.github.com/repos/$STORAGE_REPO/contents/jobs/$JOB_ID/input.json"
+          jq -e '
+            (.voices | type == "object" and length >= 1 and length <= 3)
+            and (.dialogue | type == "array" and length >= 1 and length <= 20)
+            and (.voices as $v | all(.dialogue[];
+              (.speaker | type == "string") and ($v[.speaker] != null)
+              and (.text | type == "string" and length > 0)
+              and ((.pause_after_ms // 0) | type == "number" and . >= 0 and . <= 5000 and . == floor)))
+            and ((.timesteps // 10) | type == "number" and . >= 1 and . <= 20 and . == floor)
+            and ((.cfg // 2) | type == "number" and . >= 0 and . <= 5)
+          ' input.json >/dev/null || { echo "input.json tidak valid"; exit 1; }
+          REF=$(jq -r '.ref_seconds // 20' input.json)
+          [[ "$REF" =~ ^([3-9]|1[0-9]|20)$ ]] || { echo "ref_seconds tidak valid"; exit 1; }
+          jq -r '.voices | to_entries[] | "\(.key) \(.value)"' input.json | while read -r NAME SAMPLE; do
+            [[ "$NAME" =~ ^[a-z0-9_-]{1,32}$ ]] || { echo "nama speaker tidak valid"; exit 1; }
+            [[ "$SAMPLE" =~ ^voices/[A-Za-z0-9_-]+\.(wav|mp3|m4a|mp4)$ ]] || { echo "path sampel tidak valid"; exit 1; }
+          done
+          echo "idx=$(jq -c '[range(0; (.dialogue | length))]' input.json)" >> "$GITHUB_OUTPUT"
+
+  # 2. Build backend dan unduh model satu kali, simpan di cache
+  build:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Cache backend
+        id: bc
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/vox/backend
+          key: vox-backend-${{ env.BACKEND_COMMIT }}-v1
+
+      - name: Build backend (CPU)
+        if: steps.bc.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake build-essential >/dev/null
+          mkdir -p "$VOX" && cd "$VOX"
+          git init -q backend && cd backend
+          git remote add origin "$BACKEND_REPO"
+          git fetch -q --depth 1 origin "$BACKEND_COMMIT"
+          git checkout -q FETCH_HEAD
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF \
+            -DCMAKE_CXX_FLAGS="-DF_NOCACHE=-1" > ../cmake.log 2>&1 \
+            || { tail -40 ../cmake.log; exit 1; }
+          cmake --build build --target voxcpm2-cli -j"$(nproc)" > ../build.log 2>&1 || {
+            grep -nE -A4 '(error:|fatal error|\*\*\*)' ../build.log | head -60
+            exit 1
+          }
+          test -x build/bin/voxcpm2-cli
+          rm -rf .git
+
+      - name: Cache model
+        id: mc
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/vox/models
+          key: vox-models-${{ env.BASE_SHA }}-${{ env.ACOUSTIC_SHA }}
+
+      - name: Unduh dan verifikasi model
+        if: steps.mc.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$VOX/models" && cd "$VOX/models"
+          for f in "$BASE_GGUF" "$ACOUSTIC_GGUF"; do
+            curl -fsSL --retry 3 -o "$f" "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REV/$f"
+          done
+          printf '%s  %s\n' "$BASE_SHA" "$BASE_GGUF" "$ACOUSTIC_SHA" "$ACOUSTIC_GGUF" | sha256sum -c -
+
+  # 3. Generate tiap baris di runner terpisah (paralel)
+  gen:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        idx: ${{ fromJSON(needs.prepare.outputs.idx) }}
+    steps:
+      - name: Pulihkan backend dari cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/vox/backend
+          key: vox-backend-${{ env.BACKEND_COMMIT }}-v1
+          fail-on-cache-miss: true
+
+      - name: Pulihkan model dari cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/vox/models
+          key: vox-models-${{ env.BASE_SHA }}-${{ env.ACOUSTIC_SHA }}
+          fail-on-cache-miss: true
+
+      - name: Siapkan alat
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg time jq bc >/dev/null
+          mkdir -p "$RUNNER_TEMP/work/out"
+
+      - name: Verifikasi model
+        run: |
+          cd "$VOX/models"
+          printf '%s  %s\n' "$BASE_SHA" "$BASE_GGUF" "$ACOUSTIC_SHA" "$ACOUSTIC_GGUF" | sha256sum -c -
+
+      - name: Ambil baris dan sampel
+        env:
+          GH_TOKEN: ${{ secrets.STORAGE_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+          IDX: ${{ matrix.idx }}
+        run: |
+          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { echo "job_id tidak valid"; exit 1; }
+          [[ "$IDX" =~ ^[0-9]{1,2}$ ]] || { echo "idx tidak valid"; exit 1; }
+          cd "$RUNNER_TEMP/work"
+          get() {
+            curl -fsSL --retry 3 -o "$2" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github.raw+json" \
+              "https://api.github.com/repos/$STORAGE_REPO/contents/$1"
+          }
+          get "jobs/$JOB_ID/input.json" input.json
+          NAME=$(jq -er ".dialogue[$IDX].speaker" input.json)
+          SAMPLE=$(jq -er ".voices[\"$NAME\"]" input.json)
+          [[ "$NAME" =~ ^[a-z0-9_-]{1,32}$ ]] || { echo "nama speaker tidak valid"; exit 1; }
+          [[ "$SAMPLE" =~ ^voices/[A-Za-z0-9_-]+\.(wav|mp3|m4a|mp4)$ ]] || { echo "path sampel tidak valid"; exit 1; }
+          REF=$(jq -r '.ref_seconds // 20' input.json)
+          [[ "$REF" =~ ^([3-9]|1[0-9]|20)$ ]] || { echo "ref_seconds tidak valid"; exit 1; }
+          get "$SAMPLE" sample.src
+          ffmpeg -nostdin -v error -y -i sample.src -vn -t "$REF" -ac 1 -c:a pcm_s16le ref.wav
+
+      - name: Generate baris
+        env:
+          IDX: ${{ matrix.idx }}
+        run: |
+          cd "$RUNNER_TEMP/work"
+          ID=$(printf '%02d' "$IDX")
+          TEXT=$(jq -r ".dialogue[$IDX].text" input.json)
+          ARGS=()
+          TS=$(jq -r '.timesteps // empty' input.json)
+          CFG=$(jq -r '.cfg // empty' input.json)
+          if [[ -n "$TS" ]]; then
+            [[ "$TS" =~ ^([1-9]|1[0-9]|20)$ ]] || { echo "timesteps tidak valid"; exit 1; }
+            ARGS+=(--timesteps "$TS")
+          fi
+          if [[ -n "$CFG" ]]; then
+            [[ "$CFG" =~ ^[0-5](\.[0-9])?$ ]] || { echo "cfg tidak valid"; exit 1; }
+            ARGS+=(--cfg "$CFG")
+          fi
+          START=$(date +%s.%N)
+          /usr/bin/time -f '%M' -o rss.txt \
+            "$VOX/backend/build/bin/voxcpm2-cli" --cpu --seed 42 "${ARGS[@]}" \
+            -t "$TEXT" -r ref.wav -o "out/raw_$ID.wav" \
+            "$VOX/models/$BASE_GGUF" "$VOX/models/$ACOUSTIC_GGUF" > "out/cli_$ID.log" 2>&1
+          END=$(date +%s.%N)
+          DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "out/raw_$ID.wav")
+          {
+            echo "start=$START"
+            echo "end=$END"
+            echo "gen_s=$(echo "$END - $START" | bc)"
+            echo "audio_s=$DUR"
+            echo "peak_kb=$(tail -1 rss.txt)"
+          } > "out/metrics_$ID.txt"
+          cat "out/metrics_$ID.txt"
+
+      - name: Simpan segmen ke repo privat
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.STORAGE_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || exit 0
+          cd "$RUNNER_TEMP/work/out" 2>/dev/null || exit 0
+          put() {
+            base64 -w0 "$1" > "$RUNNER_TEMP/b64"
+            jq -n --rawfile c "$RUNNER_TEMP/b64" --arg m "$3" '{message: $m, content: $c}' > "$RUNNER_TEMP/body.json"
+            for try in 1 2 3 4 5 6 7 8; do
+              if gh api -X PUT "repos/$STORAGE_REPO/contents/$2" --input "$RUNNER_TEMP/body.json" --silent 2>/dev/null; then
+                return 0
+              fi
+              sleep $(( RANDOM % 8 + try * 3 ))
+            done
+            return 1
+          }
+          for f in *; do
+            [[ -f "$f" ]] || continue
+            put "$f" "jobs/$JOB_ID/runs/$GITHUB_RUN_ID/seg/$f" "dialog-parallel $JOB_ID: $f" || echo "gagal unggah $f"
+          done
+
+      - name: Bersihkan
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/work" "$RUNNER_TEMP/b64" "$RUNNER_TEMP/body.json"
+
+  # 4. Gabungkan segmen sesuai urutan dialog
+  merge:
+    needs: [prepare, gen]
+    if: ${{ needs.gen.result == 'success' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Siapkan alat
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg jq bc >/dev/null
+          mkdir -p "$RUNNER_TEMP/work/out" "$RUNNER_TEMP/work/seg"
+
+      - name: Gabungkan
+        env:
+          GH_TOKEN: ${{ secrets.STORAGE_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { echo "job_id tidak valid"; exit 1; }
+          cd "$RUNNER_TEMP/work"
+          get() {
+            curl -fsSL --retry 3 -o "$2" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github.raw+json" \
+              "https://api.github.com/repos/$STORAGE_REPO/contents/$1"
+          }
+          val() { grep "^$2=" "$1" | cut -d= -f2; }
+          get "jobs/$JOB_ID/input.json" input.json
+          N=$(jq '.dialogue | length' input.json)
+          : > list.txt
+          SUM_GEN=0; PEAK=0; MIN_START=""; MAX_END=0
+          for ((i = 0; i < N; i++)); do
+            ID=$(printf '%02d' "$i")
+            BASE="jobs/$JOB_ID/runs/$GITHUB_RUN_ID/seg"
+            get "$BASE/raw_$ID.wav" "seg/raw_$ID.wav"
+            get "$BASE/metrics_$ID.txt" "seg/metrics_$ID.txt"
+            NAME=$(jq -r ".dialogue[$i].speaker" input.json)
+            PAUSE=$(jq -r ".dialogue[$i].pause_after_ms // 0" input.json)
+            GEN=$(val "seg/metrics_$ID.txt" gen_s)
+            DUR=$(val "seg/metrics_$ID.txt" audio_s)
+            KB=$(val "seg/metrics_$ID.txt" peak_kb)
+            S=$(val "seg/metrics_$ID.txt" start)
+            E=$(val "seg/metrics_$ID.txt" end)
+            SUM_GEN=$(echo "$SUM_GEN + $GEN" | bc)
+            (( KB > PEAK )) && PEAK=$KB
+            if [[ -z "$MIN_START" ]] || (( $(echo "$S < $MIN_START" | bc) )); then MIN_START=$S; fi
+            if (( $(echo "$E > $MAX_END" | bc) )); then MAX_END=$E; fi
+            echo "line_${ID}_${NAME}: gen_s=$GEN audio_s=$DUR rtf=$(echo "scale=2; $GEN / $DUR" | bc)" >> out/metrics.txt
+            ffmpeg -nostdin -v error -i "seg/raw_$ID.wav" \
+              -af "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad=pad_dur=${PAUSE}ms" \
+              -ar 48000 -ac 1 -c:a pcm_s16le "seg/$ID.wav"
+            echo "file 'seg/$ID.wav'" >> list.txt
+          done
+          ffmpeg -nostdin -v error -f concat -safe 0 -i list.txt -c copy out/output.wav
+          ffmpeg -nostdin -v error -i out/output.wav -b:a 160k out/output.mp3
+          AUDIO=$(ffprobe -v error -show_entries format=duration -of csv=p=0 out/output.wav)
+          WALL=$(echo "$MAX_END - $MIN_START" | bc)
+          {
+            echo "lines=$N"
+            echo "total_generate_cpu_s=$SUM_GEN"
+            echo "wall_generate_s=$WALL"
+            echo "audio_s=$AUDIO"
+            echo "rtf_cpu=$(echo "scale=2; $SUM_GEN / $AUDIO" | bc)"
+            echo "rtf_wall=$(echo "scale=2; $WALL / $AUDIO" | bc)"
+            echo "peak_ram_mb_per_runner=$(( PEAK / 1024 ))"
+          } >> out/metrics.txt
+          cat out/metrics.txt
+
+      - name: Simpan hasil ke repo privat
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.STORAGE_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          [[ "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || exit 0
+          cd "$RUNNER_TEMP/work/out" 2>/dev/null || exit 0
+          for f in *; do
+            [[ -f "$f" ]] || continue
+            base64 -w0 "$f" > "$RUNNER_TEMP/b64"
+            jq -n --rawfile c "$RUNNER_TEMP/b64" --arg m "dialog-parallel $JOB_ID: $f" \
+              '{message: $m, content: $c}' |
+              gh api -X PUT "repos/$STORAGE_REPO/contents/jobs/$JOB_ID/runs/$GITHUB_RUN_ID/$f" --input - --silent
+          done
+
+      - name: Bersihkan
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/work" "$RUNNER_TEMP/b64"
