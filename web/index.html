@@ -48,6 +48,13 @@
       <button id='addSpeaker' type='button'>+ Karakter</button>
 
       <h2>Dialog</h2>
+      <details id='pasteBox'>
+        <summary>Tempel naskah sekaligus</summary>
+        <p>Satu ucapan per baris dengan format <code>nama: teks</code>. Baris tanpa <code>nama:</code> disambung ke ucapan sebelumnya. Ucapan lebih dari 600 karakter dipecah otomatis per kalimat. Karakter dibuat otomatis (maks 3) dan sampel suara dipilih bila namanya sama dengan nama profil.</p>
+        <textarea id='pasteText' rows='8' spellcheck='false' aria-label='Naskah dialog' placeholder='ayah: Assalamualaikum, sudah siap berangkat?&#10;anak: Sudah, Yah!&#10;ibu: Hati-hati di jalan ya.'></textarea>
+        <button id='pasteReplace' type='button'>Ganti dialog</button>
+        <button id='pasteAppend' type='button'>Tambahkan ke dialog</button>
+      </details>
       <div id='lines'></div>
       <button id='addLine' type='button'>+ Baris</button>
 
@@ -81,5 +88,7 @@
   </div>
 </main>
 <script src='app.js'></script>
+<script src='paste.js'></script>
+<script src='outputs.js'></script>
 </body>
 </html>
