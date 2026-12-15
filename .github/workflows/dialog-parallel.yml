@@ -75,9 +75,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /home/runner/vox/backend
-          key: vox-backend-${{ env.BACKEND_COMMIT }}-v1
+          key: vox-backend-${{ env.BACKEND_COMMIT }}-v2
 
-      - name: Build backend (CPU)
+      # Tanpa -march=native: runner build dan runner gen bisa berbeda tipe CPU
+      # (binary native menyebabkan SIGILL / exit 132). Baseline AVX2+FMA+F16C.
+      - name: Build backend (CPU, portabel)
         if: steps.bc.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -qq
@@ -88,6 +90,8 @@ jobs:
           git fetch -q --depth 1 origin "$BACKEND_COMMIT"
           git checkout -q FETCH_HEAD
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF \
+            -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON \
+            -DGGML_AVX512=OFF \
             -DCMAKE_CXX_FLAGS="-DF_NOCACHE=-1" > ../cmake.log 2>&1 \
             || { tail -40 ../cmake.log; exit 1; }
           cmake --build build --target voxcpm2-cli -j"$(nproc)" > ../build.log 2>&1 || {
@@ -128,7 +132,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /home/runner/vox/backend
-          key: vox-backend-${{ env.BACKEND_COMMIT }}-v1
+          key: vox-backend-${{ env.BACKEND_COMMIT }}-v2
           fail-on-cache-miss: true
 
       - name: Pulihkan model dari cache
@@ -205,6 +209,7 @@ jobs:
             echo "gen_s=$(echo "$END - $START" | bc)"
             echo "audio_s=$DUR"
             echo "peak_kb=$(tail -1 rss.txt)"
+            echo "cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)"
           } > "out/metrics_$ID.txt"
           cat "out/metrics_$ID.txt"
 
@@ -279,11 +284,12 @@ jobs:
             KB=$(val "seg/metrics_$ID.txt" peak_kb)
             S=$(val "seg/metrics_$ID.txt" start)
             E=$(val "seg/metrics_$ID.txt" end)
+            CPU=$(val "seg/metrics_$ID.txt" cpu)
             SUM_GEN=$(echo "$SUM_GEN + $GEN" | bc)
             (( KB > PEAK )) && PEAK=$KB
             if [[ -z "$MIN_START" ]] || (( $(echo "$S < $MIN_START" | bc) )); then MIN_START=$S; fi
             if (( $(echo "$E > $MAX_END" | bc) )); then MAX_END=$E; fi
-            echo "line_${ID}_${NAME}: gen_s=$GEN audio_s=$DUR rtf=$(echo "scale=2; $GEN / $DUR" | bc)" >> out/metrics.txt
+            echo "line_${ID}_${NAME}: gen_s=$GEN audio_s=$DUR rtf=$(echo "scale=2; $GEN / $DUR" | bc) cpu=$CPU" >> out/metrics.txt
             ffmpeg -nostdin -v error -i "seg/raw_$ID.wav" \
               -af "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad=pad_dur=${PAUSE}ms" \
               -ar 48000 -ac 1 -c:a pcm_s16le "seg/$ID.wav"
