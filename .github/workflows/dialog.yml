@@ -62,13 +62,17 @@ jobs:
               and (.text | type == "string" and length > 0)
               and ((.pause_after_ms // 0) | type == "number" and . >= 0 and . <= 5000 and . == floor)))
           ' input.json >/dev/null || { echo "input.json tidak valid"; exit 1; }
+          # Durasi maksimal sampel referensi (3-20 detik)
+          REF=$(jq -r '.ref_seconds // 20' input.json)
+          [[ "$REF" =~ ^([3-9]|1[0-9]|20)$ ]] || { echo "ref_seconds tidak valid"; exit 1; }
+          echo "ref_seconds=$REF" >> out/metrics.txt
           jq -r '.voices | to_entries[] | "\(.key) \(.value)"' input.json > voices.txt
           while read -r NAME SAMPLE; do
             [[ "$NAME" =~ ^[a-z0-9_-]{1,32}$ ]] || { echo "nama speaker tidak valid"; exit 1; }
             [[ "$SAMPLE" =~ ^voices/[A-Za-z0-9_-]+\.(wav|mp3|m4a|mp4)$ ]] || { echo "path sampel tidak valid"; exit 1; }
             get "$SAMPLE" sample.src
-            # -vn: ambil audio saja (untuk mp4); maksimal 20 detik
-            ffmpeg -nostdin -v error -y -i sample.src -vn -t 20 -ac 1 -c:a pcm_s16le "ref/$NAME.wav"
+            # -vn: ambil audio saja (untuk mp4)
+            ffmpeg -nostdin -v error -y -i sample.src -vn -t "$REF" -ac 1 -c:a pcm_s16le "ref/$NAME.wav"
             echo "sample_${NAME}_s=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "ref/$NAME.wav")" >> out/metrics.txt
           done < voices.txt
 
