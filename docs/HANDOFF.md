@@ -5,7 +5,7 @@ Dokumen pasangan: [PRD.md](PRD.md)
 
 ## 1. Ringkasan satu paragraf
 
-Pipeline render dialog multi-speaker (maks 3) berbasis VoxCPM2 di GitHub Actions CPU sudah berjalan end-to-end lewat dispatch manual: naskah dan sampel suara dibaca dari repo storage privat, tiap baris dibuat di runner terpisah, lalu digabung menjadi WAV/MP3 dan disimpan kembali ke storage privat. RAM aman, tetapi kecepatan (RTF ~10 per baris) belum memenuhi target (maks 5), dan kualitas suara belum dinilai. PWA, editor dialog, dan API broker belum dibuat.
+Pipeline render dialog multi-speaker (maks 3) berbasis VoxCPM2 di GitHub Actions CPU sudah berjalan end-to-end lewat dispatch manual: naskah dan sampel suara dibaca dari repo storage privat, tiap baris dibuat di runner terpisah, lalu digabung menjadi WAV/MP3 dan disimpan kembali ke storage privat. RAM aman, tetapi kecepatan (RTF ~10 per baris) belum memenuhi target (maks 5), dan kualitas suara belum dinilai. PWA (folder `web/`, token di memori) sudah ada dengan tab Render, Suara, dan Riwayat; tab Narasi ada di branch `feat/narasi` dan belum di-merge. Keputusan final API broker belum dicatat.
 
 ## 2. Repositori dan akses
 
@@ -41,6 +41,8 @@ Job yang sudah ada di storage: `bench-01`, `dialog-01`, `dialog-02` (tiga speake
 - Pipeline paralel per baris dengan cache backend dan model.
 - Opsi `timesteps`, `cfg`, `ref_seconds` di `input.json`.
 - Perbaikan SIGILL (build portabel).
+- PWA opsi B (`web/`): editor dialog, tempel naskah, profil suara, riwayat, unduh MP3/WAV/SRT/JSON, deploy lewat `pages.yml`.
+- Tab Narasi (branch `feat/narasi`, `web/narasi.js`): satu suara, teks panjang dipecah per kalimat menjadi baris render. Maks 600 karakter per baris (pilihan 150/250/350/500, bawaan 350) dan 20 baris per Bagian; teks yang lebih panjang dibagi jadi beberapa Bagian yang dirender satu per satu. Hasil antar Bagian belum digabung.
 
 Angka lengkap: PRD bagian 12.
 
@@ -51,11 +53,12 @@ Angka lengkap: PRD bagian 12.
 3. **Audit model pihak ketiga** (`DennisHuang648/VoxCPM2-GGUF`) atau ganti ke konversi dari model resmi `openbmb/VoxCPM2` sebelum produksi.
 4. **Kecepatan**: RTF belum memenuhi target. Dugaan biaya tetap per pemanggilan perlu diuji (lihat langkah berikut).
 5. Retensi dan kuota penyimpanan hasil sebagai commit di repo privat belum diuji untuk volume besar.
-6. PWA, editor dialog, manajemen profil suara, riwayat render, penghapusan: belum dimulai.
+6. Penggabungan hasil antar Bagian narasi (saat ini audio tiap Bagian terpisah; butuh perubahan workflow atau langkah gabung terpisah).
+7. Bawaan panjang baris Narasi (350 karakter, sekitar 30 dtk audio) belum diuji; perkiraan 11 karakter per detik masih kasar.
 
 ## 6. Langkah berikutnya yang disarankan (berurutan)
 
-1. Buat `jobs/dialog-03/input.json` dengan kalimat panjang (~10–15 dtk audio per baris) dan jalankan `dialog-parallel.yml`; bandingkan RTF dengan kalimat pendek.
+1. Buat `jobs/dialog-03/input.json` dengan kalimat panjang (~10–15 dtk audio per baris) dan jalankan `dialog-parallel.yml`; bandingkan RTF dengan kalimat pendek. Lewat PWA: tab Narasi, teks yang sama, panjang per baris 150 lalu 350, lalu bandingkan `metrics.txt` kedua run.
 2. Uji `timesteps: 6` dan `ref_seconds: 4–5` di input dialog (variabel dikontrol: teks sama, satu per run).
 3. Dengarkan hasilnya dan putuskan kompromi kecepatan-kualitas.
 4. Ukur waktu end-to-end satu run penuh (dari dispatch sampai `merge` selesai), bukan hanya waktu generate. Metrik `rtf_wall` saat ini terbawa selisih waktu mulai runner.
