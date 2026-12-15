@@ -69,8 +69,13 @@ jobs:
           git remote add origin "$BACKEND_REPO"
           git fetch -q --depth 1 origin "$BACKEND_COMMIT"
           git checkout -q FETCH_HEAD
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF
-          cmake --build build --target voxcpm2-cli -j"$(nproc)"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF > ../cmake.log 2>&1 \
+            || { tail -40 ../cmake.log; exit 1; }
+          # Log build disimpan ke file; hanya error yang dicetak
+          cmake --build build --target voxcpm2-cli -j"$(nproc)" > ../build.log 2>&1 || {
+            grep -nE -A4 '(error:|fatal error|undefined reference|No rule to make|\*\*\*)' ../build.log | head -60
+            exit 1
+          }
           echo "build_s=$(( $(date +%s) - START ))" >> ../out/metrics.txt
           # Cek opsi thread yang tersedia
           ./build/bin/voxcpm2-cli --help || true
