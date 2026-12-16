@@ -20,6 +20,8 @@ let idleTimer = null;
 let pollTimer = null;
 let voices = [];
 const objectUrls = [];
+// Terpisah dari objectUrls: showResults mencabut objectUrls, pemutar sampel tidak boleh ikut mati.
+const sampleUrls = new Map();
 let draft = loadDraft();
 let active = loadActive();
 
@@ -159,6 +161,9 @@ function logout(reason) {
   clearTimeout(idleTimer);
   clearInterval(pollTimer);
   objectUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  sampleUrls.forEach((u) => URL.revokeObjectURL(u));
+  sampleUrls.clear();
+  $('voiceList').replaceChildren();
   $('app').hidden = true;
   $('login').hidden = false;
   $('logout').hidden = true;
@@ -458,13 +463,47 @@ async function refreshVoices() {
   voices = items.filter((i) => i.type === 'file' && FILE_RE.test(i.name)).map((i) => ({ name: i.name, path: i.path, sha: i.sha, size: i.size }));
 }
 
+const SAMPLE_TYPE = { wav: 'audio/wav', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4' };
+
+// Sampel ada di repo privat, jadi diunduh dengan token lalu diputar dari blob di memori.
+async function playSample(v, li, button) {
+  let player = li.querySelector('audio');
+  if (!player) {
+    button.disabled = true;
+    button.textContent = 'Memuat...';
+    try {
+      let url = sampleUrls.get(v.sha);
+      if (!url) {
+        const blob = await fetchBlob(STORAGE, v.path, SAMPLE_TYPE[v.name.split('.').pop()]);
+        if (!token) return;
+        url = URL.createObjectURL(blob);
+        sampleUrls.set(v.sha, url);
+      }
+      player = el('audio', { controls: true, src: url, 'aria-label': 'Pemutar sampel ' + v.name });
+      player.addEventListener('play', () => {
+        document.querySelectorAll('audio').forEach((a) => { if (a !== player) a.pause(); });
+      });
+      li.append(player);
+    } catch (e) {
+      showErr(e);
+      return;
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Putar';
+    }
+  }
+  // Sebagian browser menolak putar otomatis setelah unduhan; kontrol pemutar tetap bisa dipakai.
+  player.play().catch(() => { /* abaikan */ });
+}
+
 function renderVoices() {
   const ul = $('voiceList');
   ul.replaceChildren();
   if (!voices.length) ul.append(el('li', { text: 'Belum ada sampel.' }));
   voices.forEach((v) => {
-    ul.append(el('li', null,
-      el('span', { text: v.name + ' (' + Math.round(v.size / 1024) + ' KB)' }),
+    const li = el('li', null, el('span', { text: v.name + ' (' + Math.round(v.size / 1024) + ' KB)' }));
+    const play = el('button', { type: 'button', text: 'Putar', onclick: () => playSample(v, li, play) });
+    li.append(play,
       el('button', {
         type: 'button', text: 'Hapus', onclick: async () => {
           if (!confirm('Hapus sampel ' + v.name + ' dari storage privat?')) return;
@@ -476,7 +515,8 @@ function renderVoices() {
             say('Sampel dihapus.');
           } catch (e) { showErr(e); }
         }
-      })));
+      }));
+    ul.append(li);
   });
 }
 
