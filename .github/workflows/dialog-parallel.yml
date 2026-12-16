@@ -31,6 +31,12 @@ env:
   BASE_SHA: 0113177abd11303503bf0b705e1613ec5f0a8508cc74a7dfd0f99312b962a962
   ACOUSTIC_SHA: 5bde898488ad635ff55d24da53543768fa33d5e5cdc538ce190e5ef831038e85
   VOX: /home/runner/vox
+  # Pembersih noise (lihat docs/PANDUAN-SUARA.md). Ditaruh di env supaya mudah disetel.
+  # REF_FILTER: sampel referensi (buang rumble dan nada 7,6 kHz yang ikut ditiru model).
+  # CLEAN_FILTER: tiap segmen sebelum loudnorm. GATE_FILTER: sesudah loudnorm (level sudah -16 LUFS).
+  REF_FILTER: "highpass=f=80,bandreject=f=7630:width_type=h:w=300,afftdn=nr=10:nf=-50:nt=w"
+  CLEAN_FILTER: "highpass=f=90,afftdn=nr=25:nf=-45:nt=w:tn=1,equalizer=f=8000:t=h:w=3000:g=-14,lowpass=f=11000"
+  GATE_FILTER: "agate=threshold=0.015:ratio=3:attack=10:release=250:range=0.1:detection=rms"
 
 jobs:
   # 1. Validasi input dan tentukan daftar baris untuk matrix
@@ -187,7 +193,7 @@ jobs:
           REF=$(jq -r '.ref_seconds // 20' input.json)
           [[ "$REF" =~ ^([3-9]|1[0-9]|20)$ ]] || { echo "ref_seconds tidak valid"; exit 1; }
           get "$SAMPLE" sample.src
-          ffmpeg -nostdin -v error -y -i sample.src -vn -t "$REF" -ac 1 -c:a pcm_s16le ref.wav
+          ffmpeg -nostdin -v error -y -i sample.src -vn -t "$REF" -ac 1 -af "$REF_FILTER" -c:a pcm_s16le ref.wav
 
       - name: Generate baris
         env:
@@ -325,8 +331,20 @@ jobs:
             if [[ -z "$MIN_START" ]] || (( $(echo "$S < $MIN_START" | bc) )); then MIN_START=$S; fi
             if (( $(echo "$E > $MAX_END" | bc) )); then MAX_END=$E; fi
             echo "line_${ID}_${NAME}: gen_s=$GEN audio_s=$DUR rtf=$(echo "scale=2; $GEN / $DUR" | bc) mode=${MODE:-ref} cpu=$CPU" >> out/metrics.txt
+            # Bersihkan noise, ukur loudness (pass 1), lalu normalisasi linear (pass 2).
+            # Mode linear memakai satu penguatan tetap, jadi noise di sela kata tidak ikut terangkat
+            # seperti pada loudnorm satu pass (dinamis). Jika pengukuran gagal, loudnorm dinamis dipakai.
+            M=$(ffmpeg -nostdin -hide_banner -i "seg/raw_$ID.wav" \
+              -af "$CLEAN_FILTER,loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json" -f null - 2>&1 \
+              | sed -n '/^{/,/^}/p' || true)
+            LN="loudnorm=I=-16:TP=-1.5:LRA=11"
+            if jq -e '(.input_i | tonumber) > -70' <<<"$M" >/dev/null 2>&1; then
+              LN="$LN:measured_I=$(jq -r .input_i <<<"$M"):measured_TP=$(jq -r .input_tp <<<"$M")"
+              LN="$LN:measured_LRA=$(jq -r .input_lra <<<"$M"):measured_thresh=$(jq -r .input_thresh <<<"$M")"
+              LN="$LN:offset=$(jq -r .target_offset <<<"$M"):linear=true"
+            fi
             ffmpeg -nostdin -v error -i "seg/raw_$ID.wav" \
-              -af "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad=pad_dur=${PAUSE}ms" \
+              -af "$CLEAN_FILTER,$LN,aresample=48000,$GATE_FILTER,apad=pad_dur=${PAUSE}ms" \
               -ar 48000 -ac 1 -c:a pcm_s16le "seg/$ID.wav"
             echo "file 'seg/$ID.wav'" >> list.txt
             DN=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "seg/$ID.wav")
