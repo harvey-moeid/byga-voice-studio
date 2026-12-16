@@ -76,6 +76,17 @@ anak: Iya, Yah, aku sudah siap.
 ayah: Baik, jam tujuh lewat tiga puluh menit kita berangkat ya.
 ```
 
+### Transkrip sampel (mode kloning dengan transkrip, opsional)
+
+Tiap karakter boleh diberi transkrip sampel (`ref_texts` di `input.json`, kolom "Transkrip sampel" di PWA).
+
+- **Tanpa transkrip:** mode referensi biasa (`-r`), seperti sebelumnya.
+- **Dengan transkrip:** CLI memakai `--prompt-wav` dan `--prompt-text`. Kedua flag selalu dipasang bersama dan `-r` tidak dipakai, karena CLI mengabaikan `-r` bila keduanya ada. Kode backend dibaca pada commit yang dipin; keluarannya hanya bagian yang dihasilkan, tanpa audio prompt. [Terukur dari kode]
+- **Kecocokan:** transkrip harus sama persis dengan ucapan di `ref_seconds` detik pertama sampel. Transkrip yang meleset dapat memperburuk hasil. Potong sampel di batas kalimat sebelum diunggah, lalu atur `ref_seconds` agar tidak memotong kalimat. [Praktik umum]
+- **Tanda baca:** backend menyambung transkrip dan teks baris tanpa pemisah, jadi akhiri transkrip dengan tanda baca (titik, tanda tanya). [Terukur dari kode]
+- **Mengganti sampel** di PWA mengosongkan transkrip karakter itu.
+- **Kualitas belum dinilai.** Bandingkan dengan mode biasa: teks, seed, dan pengaturan sama, hanya transkrip yang berbeda. Metrik tiap baris mencatat `mode=prompt` atau `mode=ref`.
+
 ## 4. Pengaturan (timesteps, cfg, ref_seconds)
 
 | Pengaturan | Rentang | Bawaan PWA | Catatan |
@@ -177,6 +188,7 @@ Hasil penilaian ini juga yang dibutuhkan untuk memutuskan engine (HANDOFF bagian
 | `ref_seconds` | 3–20 |
 | `timesteps` | 1–20 |
 | `cfg` | 0–5 |
+| Transkrip sampel (opsional) | 1–300 karakter per karakter |
 | Keluaran | WAV 48 kHz dan MP3 160 kbps |
 
 ## 10. Hal yang masih terbuka

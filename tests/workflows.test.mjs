@@ -60,6 +60,17 @@ test('dialog-parallel.yml: backend dan model di-pin', () => {
   assert.match(s, /^permissions:\s*\{\}/m, 'harus permissions: {}');
 });
 
+test('dialog-parallel.yml: mode kloning dengan transkrip memakai flag berpasangan dan fallback -r', () => {
+  const s = src['dialog-parallel.yml'];
+  assert.match(s, /CLONE=\(--prompt-wav ref\.wav --prompt-text "\$REF_TEXT"\)/, 'mode prompt harus memberi kedua flag bersama');
+  assert.match(s, /CLONE=\(-r ref\.wav\)/, 'fallback -r hilang');
+  assert.match(s, /"\$\{CLONE\[@\]\}"/, 'perintah CLI harus memakai array CLONE');
+  const cmd = s.slice(s.indexOf('voxcpm2-cli" --cpu'), s.indexOf('"$VOX/models/$BASE_GGUF"'));
+  assert.ok(!/\s-r\s/.test(cmd), '-r tidak boleh dipasang tetap di perintah: -r diabaikan bila prompt dipakai');
+  assert.ok(!/--prompt-(wav|text)/.test(cmd), 'flag prompt hanya lewat array CLONE');
+  assert.match(s, /\.ref_texts/, 'validasi ref_texts hilang');
+});
+
 test('ci.yml: hanya baca, tanpa secret', () => {
   const s = src['ci.yml'];
   assert.match(s, /^permissions:\s*\n\s+contents:\s*read\s*$/m);

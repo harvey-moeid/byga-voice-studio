@@ -8,6 +8,7 @@ const API = 'https://api.github.com';
 const IDLE_MS = 30 * 60 * 1000;
 const MAX_SAMPLE_BYTES = 25 * 1024 * 1024;
 const MAX_TEXT = 600;
+const MAX_REF_TEXT = 300;
 const NAME_RE = /^[a-z0-9_-]{1,32}$/;
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,32}$/;
 const FILE_RE = /^[A-Za-z0-9_-]+\.(wav|mp3|m4a|mp4)$/;
@@ -168,7 +169,7 @@ function logout(reason) {
 
 // ---------- draf (tanpa token) ----------
 function defaultDraft() {
-  return { speakers: [{ name: 'ayah', voice: '' }], lines: [{ speaker: 'ayah', text: '', pause: 400 }], ref: 8, ts: 10, cfg: 2 };
+  return { speakers: [{ name: 'ayah', voice: '', refText: '' }], lines: [{ speaker: 'ayah', text: '', pause: 400 }], ref: 8, ts: 10, cfg: 2 };
 }
 function loadDraft() {
   try {
@@ -176,7 +177,7 @@ function loadDraft() {
     if (d && Array.isArray(d.speakers) && Array.isArray(d.lines)) {
       const num = (v, f) => (Number.isFinite(Number(v)) ? Number(v) : f);
       return {
-        speakers: d.speakers.slice(0, 3).map((s) => ({ name: String(s.name || ''), voice: String(s.voice || '') })),
+        speakers: d.speakers.slice(0, 3).map((s) => ({ name: String(s.name || ''), voice: String(s.voice || ''), refText: String(s.refText || '').slice(0, MAX_REF_TEXT) })),
         lines: d.lines.slice(0, 20).map((l) => ({ speaker: String(l.speaker || ''), text: String(l.text || ''), pause: num(l.pause, 400) })),
         ref: num(d.ref, 8), ts: num(d.ts, 10), cfg: num(d.cfg, 2)
       };
@@ -194,6 +195,8 @@ function saveActive() {
     else localStorage.removeItem('vds.active');
   } catch (_) { /* abaikan */ }
 }
+
+const normText = (t) => String(t || '').replace(/\s+/g, ' ').trim();
 
 // ---------- editor ----------
 function renderAll() {
@@ -222,7 +225,19 @@ function renderSpeakers() {
     sel.append(el('option', { value: '', text: '- pilih sampel -' }));
     voices.forEach((v) => sel.append(el('option', { value: v.path, text: v.name })));
     sel.value = s.voice;
-    sel.addEventListener('change', () => { s.voice = sel.value; saveDraft(); });
+    sel.addEventListener('change', () => {
+      const changed = s.voice !== sel.value;
+      s.voice = sel.value;
+      if (changed && s.refText) {
+        s.refText = '';
+        rt.value = '';
+        say('Transkrip dikosongkan karena sampel suara diganti.');
+      }
+      saveDraft();
+    });
+    const rt = el('textarea', { rows: 2, maxlength: MAX_REF_TEXT, spellcheck: 'false', placeholder: 'Opsional. Ketik persis ucapan di sampel (sepanjang durasi referensi), akhiri dengan tanda baca.', 'aria-label': 'Transkrip sampel karakter ' + (i + 1) });
+    rt.value = s.refText || '';
+    rt.addEventListener('input', () => { s.refText = rt.value; saveDraft(); });
     const del = el('button', {
       type: 'button', class: 'fit', text: 'Hapus', onclick: () => {
         draft.lines.forEach((l) => { if (l.speaker === s.name) l.speaker = ''; });
@@ -232,7 +247,7 @@ function renderSpeakers() {
         renderLines();
       }
     });
-    box.append(el('div', { class: 'card row' }, name, sel, del));
+    box.append(el('div', { class: 'card' }, el('div', { class: 'row' }, name, sel, del), el('label', null, 'Transkrip sampel (mode kloning dengan transkrip)', rt)));
   });
 }
 
@@ -278,6 +293,9 @@ function validate() {
     if (!voices.some((v) => v.path === s.voice)) errs.push('Karakter "' + (s.name || (i + 1)) + '": pilih sampel suara.');
   });
   if (new Set(names).size !== names.length) errs.push('Nama karakter harus unik.');
+  draft.speakers.forEach((s, i) => {
+    if (normText(s.refText).length > MAX_REF_TEXT) errs.push('Karakter "' + (s.name || (i + 1)) + '": transkrip maks ' + MAX_REF_TEXT + ' karakter.');
+  });
   if (draft.lines.length < 1 || draft.lines.length > 20) errs.push('Dialog harus 1-20 baris.');
   draft.lines.forEach((l, i) => {
     if (!l.speaker || !names.includes(l.speaker)) errs.push('Baris ' + (i + 1) + ': pilih karakter.');
@@ -292,8 +310,13 @@ function validate() {
 
 function buildInput() {
   const v = {};
-  draft.speakers.forEach((s) => { v[s.name] = s.voice; });
-  return {
+  const rt = {};
+  draft.speakers.forEach((s) => {
+    v[s.name] = s.voice;
+    const t = normText(s.refText);
+    if (t) rt[s.name] = t;
+  });
+  const out = {
     language: 'id',
     ref_seconds: draft.ref,
     timesteps: draft.ts,
@@ -301,6 +324,8 @@ function buildInput() {
     voices: v,
     dialogue: draft.lines.map((l) => ({ speaker: l.speaker, text: l.text.replace(/\s+/g, ' ').trim(), pause_after_ms: l.pause }))
   };
+  if (Object.keys(rt).length) out.ref_texts = rt;
+  return out;
 }
 
 // ---------- render dan status ----------
@@ -534,7 +559,7 @@ function init() {
   $('logout').addEventListener('click', () => logout());
   $('addSpeaker').addEventListener('click', () => {
     if (draft.speakers.length >= 3) { say('Maksimal 3 karakter.', 'err'); return; }
-    draft.speakers.push({ name: '', voice: '' });
+    draft.speakers.push({ name: '', voice: '', refText: '' });
     saveDraft();
     renderSpeakers();
   });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { read, exists, list, extractConst, loadFunction, num } from './helpers.mjs';
+import { read, exists, list, extractConst, extractFunction, loadFunction, num } from './helpers.mjs';
 
 const JS = list('web', '.js');
 const app = read('web/app.js');
@@ -132,6 +132,25 @@ test('rentang pengaturan (jeda, ref, timesteps, cfg) konsisten di JS, HTML, dan 
   assert.ok(/id='ref'[^>]*min='3' max='20'/.test(html) && app.includes('draft.ref < 3 || draft.ref > 20') && dialog.includes('^([3-9]|1[0-9]|20)$'));
   assert.ok(/id='ts'[^>]*min='1' max='20'/.test(html) && app.includes('draft.ts < 1 || draft.ts > 20') && dialog.includes('. >= 1 and . <= 20 and . == floor'));
   assert.ok(/id='cfg'[^>]*min='0' max='5'/.test(html) && app.includes('draft.cfg < 0 || draft.cfg > 5') && dialog.includes('. >= 0 and . <= 5'));
+});
+
+test('batas transkrip sampel sama di app.js dan workflow', () => {
+  const max = num(app, /const MAX_REF_TEXT = (\d+)/, 'MAX_REF_TEXT');
+  assert.equal(max, num(dialog, /length >= 1 and length <= (\d+)\)\)\)\)/, 'batas ref_texts workflow'));
+  assert.ok(html.includes(max + ' karakter'), 'petunjuk index.html tidak menyebut batas transkrip');
+});
+
+test('buildInput(): ref_texts hanya memuat karakter bertranskrip, spasi dirapikan', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(extractConst(app, 'normText') + '\n' + extractFunction(app, 'buildInput'), ctx);
+  ctx.draft = {
+    ref: 8, ts: 10, cfg: 2,
+    speakers: [{ name: 'ayah', voice: 'voices/ayah.wav', refText: '  Halo,\n apa   kabar?  ' }, { name: 'ibu', voice: 'voices/ibu.wav', refText: '   ' }],
+    lines: [{ speaker: 'ayah', text: 'Halo.', pause: 400 }]
+  };
+  assert.deepEqual(plain(vm.runInContext('buildInput()', ctx).ref_texts), { ayah: 'Halo, apa kabar?' });
+  ctx.draft.speakers[0].refText = '';
+  assert.ok(!('ref_texts' in vm.runInContext('buildInput()', ctx)), 'tanpa transkrip, ref_texts tidak boleh ada');
 });
 
 test('pilihan panjang baris Narasi tidak melebihi MAX_TEXT dan bawaannya ada', () => {
