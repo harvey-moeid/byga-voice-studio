@@ -99,7 +99,7 @@
     const part = Math.min(Math.max(1, Number($('narPart').value) || 1), parts);
     const slice = planned.slice((part - 1) * MAX_LINES, part * MAX_LINES);
     if (draft.lines.some((l) => l.text.trim()) && !confirm('Ganti seluruh dialog di tab Render dengan narasi ini?')) return;
-    draft.speakers = [{ name: NAME, voice }];
+    draft.speakers = [{ name: NAME, voice, refText: '' }];
     draft.lines = slice.map((l) => ({ speaker: l.speaker, text: l.text, pause: l.pause }));
     saveDraft();
     renderSpeakers();
