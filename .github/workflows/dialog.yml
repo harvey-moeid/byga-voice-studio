@@ -65,14 +65,25 @@ jobs:
           # Durasi maksimal sampel referensi (3-20 detik)
           REF=$(jq -r '.ref_seconds // 20' input.json)
           [[ "$REF" =~ ^([3-9]|1[0-9]|20)$ ]] || { echo "ref_seconds tidak valid"; exit 1; }
+          # Opsional: timesteps (1-20) dan cfg (0-5, satu desimal). Kosong = default CLI.
+          TS=$(jq -r '.timesteps // empty' input.json)
+          CFG=$(jq -r '.cfg // empty' input.json)
+          [[ -z "$TS" || "$TS" =~ ^([1-9]|1[0-9]|20)$ ]] || { echo "timesteps tidak valid"; exit 1; }
+          [[ -z "$CFG" || "$CFG" =~ ^[0-5](\.[0-9])?$ ]] || { echo "cfg tidak valid"; exit 1; }
           echo "ref_seconds=$REF" >> out/metrics.txt
+          echo "timesteps=${TS:-default} cfg=${CFG:-default}" >> out/metrics.txt
           jq -r '.voices | to_entries[] | "\(.key) \(.value)"' input.json > voices.txt
           while read -r NAME SAMPLE; do
             [[ "$NAME" =~ ^[a-z0-9_-]{1,32}$ ]] || { echo "nama speaker tidak valid"; exit 1; }
             [[ "$SAMPLE" =~ ^voices/[A-Za-z0-9_-]+\.(wav|mp3|m4a|mp4)$ ]] || { echo "path sampel tidak valid"; exit 1; }
             get "$SAMPLE" sample.src
             # -vn: ambil audio saja (untuk mp4)
-            ffmpeg -nostdin -v error -y -i sample.src -vn -t "$REF" -ac 1 -c:a pcm_s16le "ref/$NAME.wav"
+            # Bersihkan referensi: buang rumble <80 Hz, denoise, buang jeda panjang,
+            # normalisasi level. -t (opsi output) memotong SETELAH jeda dibuang,
+            # jadi ref_seconds = detik ucapan, bukan detik rekaman.
+            ffmpeg -nostdin -v error -y -i sample.src -vn \
+              -af "highpass=f=80,afftdn=nf=-30,silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=0.4:stop_threshold=-45dB,loudnorm=I=-20:TP=-2" \
+              -t "$REF" -ac 1 -ar 24000 -c:a pcm_s16le "ref/$NAME.wav"
             echo "sample_${NAME}_s=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "ref/$NAME.wav")" >> out/metrics.txt
           done < voices.txt
 
@@ -105,6 +116,12 @@ jobs:
           TOTAL_GEN=0
           PEAK=0
           : > list.txt
+          # Argumen opsional dari input.json (sudah divalidasi di langkah sebelumnya)
+          EXTRA=()
+          TS=$(jq -r '.timesteps // empty' input.json)
+          CFG=$(jq -r '.cfg // empty' input.json)
+          [[ -n "$TS" ]] && EXTRA+=(--timesteps "$TS")
+          [[ -n "$CFG" ]] && EXTRA+=(--cfg "$CFG")
           N=$(jq '.dialogue | length' input.json)
           for ((i = 0; i < N; i++)); do
             NAME=$(jq -r ".dialogue[$i].speaker" input.json)
@@ -113,7 +130,7 @@ jobs:
             ID=$(printf '%02d' "$i")
             START=$(date +%s.%N)
             /usr/bin/time -f '%M' -o rss.txt \
-              backend/build/bin/voxcpm2-cli --cpu --seed 42 \
+              backend/build/bin/voxcpm2-cli --cpu --seed 42 "${EXTRA[@]}" \
               -t "$TEXT" -r "ref/$NAME.wav" -o "seg/raw_$ID.wav" \
               "$BASE_GGUF" "$ACOUSTIC_GGUF" > "out/cli_$ID.log" 2>&1
             GEN=$(echo "$(date +%s.%N) - $START" | bc)
@@ -122,9 +139,10 @@ jobs:
             (( RSS > PEAK )) && PEAK=$RSS
             TOTAL_GEN=$(echo "$TOTAL_GEN + $GEN" | bc)
             echo "line_${ID}_${NAME}: gen_s=$GEN audio_s=$DUR rtf=$(echo "scale=2; $GEN / $DUR" | bc)" >> out/metrics.txt
-            # Samakan volume tiap speaker, lalu tambahkan jeda
+            # Samakan volume tiap speaker, fade 10 ms di awal dan akhir baris
+            # (areverse dipakai agar fade-out tidak perlu tahu durasi), lalu tambahkan jeda
             ffmpeg -nostdin -v error -i "seg/raw_$ID.wav" \
-              -af "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad=pad_dur=${PAUSE}ms" \
+              -af "loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.01,areverse,afade=t=in:d=0.01,areverse,aresample=48000,apad=pad_dur=${PAUSE}ms" \
               -ar 48000 -ac 1 -c:a pcm_s16le "seg/$ID.wav"
             echo "file 'seg/$ID.wav'" >> list.txt
           done
