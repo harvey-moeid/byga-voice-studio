@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-gelap.png">
+    <img src="docs/logo-terang.png" alt="Voice Studio by moeidwae" width="600">
+  </picture>
+</p>
+
 # byga-voice-studio
 
 Voice Clone Dialogue Studio. Tahap saat ini: optimasi kecepatan render dialog multi-speaker VoxCPM2 di GitHub Actions CPU (`.github/workflows/dialog-parallel.yml`).
