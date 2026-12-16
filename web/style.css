@@ -136,6 +136,9 @@ main { max-width: 640px; margin: 0 auto; padding: 8px 16px calc(var(--nav-h) + v
 .row > .fit { flex: 0 0 auto; }
 .row label { margin: 0; }
 #speakers .card { align-items: center; }
+#speakers .slot audio { display: block; margin-top: 10px; }
+#speakers .slot:not(:empty) { margin-bottom: 10px; }
+#speakers .row { margin-bottom: 10px; }
 #lines .card { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 #lines .card > .row, #lines .card > textarea { grid-column: 1 / -1; }
 #lines .card > button { min-height: 44px; padding: 0 8px; font-size: 14px; }
@@ -218,15 +221,19 @@ pre { margin: 0 0 12px; padding: 12px; overflow: auto; font-size: 12px; backgrou
 #msg {
   position: fixed; z-index: 30; left: 16px; right: 16px; max-width: 608px; margin: 0 auto;
   bottom: calc(var(--nav-h) + var(--safe-b) + 12px);
+  max-height: 40vh; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain;
   padding: 14px 16px; font-size: 14px; white-space: pre-line;
   color: var(--bg); background: var(--text); border-radius: 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
   animation: rise 0.22s ease;
 }
 #msg:empty { display: none; }
-#msg.err { color: #FFFFFF; background: #B91C1C; }
+#msg.err { color: #FFFFFF; background: #B91C1C; cursor: pointer; }
+#msg.err::before { content: '\2715'; float: right; position: sticky; top: 0; margin-left: 12px; font-size: 16px; }
 body:not(:has(#app:not([hidden]))) #msg { bottom: calc(var(--safe-b) + 16px); }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.update-bar { position: fixed; z-index: 25; left: 16px; right: 16px; top: calc(var(--safe-t) + 64px); max-width: 608px; margin: 0 auto; padding: 14px 16px; background: var(--surface); border: 1px solid var(--primary); border-radius: 16px; box-shadow: var(--shadow); animation: rise 0.22s ease; }
+.update-bar { position: fixed; z-index: 25; left: 16px; right: 16px; bottom: calc(var(--nav-h) + var(--safe-b) + 12px); max-width: 608px; margin: 0 auto; padding: 14px 16px; background: var(--surface); border: 1px solid var(--primary); border-radius: 16px; box-shadow: var(--shadow); animation: rise 0.22s ease; }
+body:not(:has(#app:not([hidden]))) .update-bar { bottom: calc(var(--safe-b) + 16px); }
+body:has(#updateBar:not([hidden])) #msg { top: calc(var(--safe-t) + 64px); bottom: auto; }
 .update-bar p { margin-bottom: 10px; font-size: 14px; }
 .update-actions { display: flex; gap: 8px; }
 .offline { padding: calc(var(--safe-t) + 8px) 16px 8px; font-size: 13px; text-align: center; color: var(--warn-fg); background: var(--warn-bg); }
