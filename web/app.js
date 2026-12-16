@@ -266,7 +266,7 @@ function renderSpeakers() {
         renderLines();
       }
     });
-    box.append(el('div', { class: 'card' }, el('div', { class: 'row' }, name, sel, play, del), slot, el('label', null, 'Transkrip sampel (mode kloning dengan transkrip)', rt)));
+    box.append(el('div', { class: 'card' }, el('div', { class: 'row' }, name, del), el('div', { class: 'row' }, sel, play), slot, el('label', null, 'Transkrip sampel (mode kloning dengan transkrip)', rt)));
   });
 }
 
