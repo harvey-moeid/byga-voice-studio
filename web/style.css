@@ -136,6 +136,9 @@ main { max-width: 640px; margin: 0 auto; padding: 8px 16px calc(var(--nav-h) + v
 .row > .fit { flex: 0 0 auto; }
 .row label { margin: 0; }
 #speakers .card { align-items: center; }
+#speakers .slot audio { display: block; margin-top: 10px; }
+#speakers .slot:not(:empty) { margin-bottom: 10px; }
+#speakers .row { margin-bottom: 10px; }
 #lines .card { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 #lines .card > .row, #lines .card > textarea { grid-column: 1 / -1; }
 #lines .card > button { min-height: 44px; padding: 0 8px; font-size: 14px; }

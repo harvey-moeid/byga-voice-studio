@@ -3,7 +3,7 @@
 // Hanya meng-cache berkas aplikasi (same-origin). Permintaan ke api.github.com tidak disentuh,
 // jadi token dan data job tidak pernah masuk cache.
 // Naikkan CACHE setiap daftar berkas atau isi aplikasi berubah.
-const CACHE = 'vds-v9';
+const CACHE = 'vds-v10';
 const CORE = ['./', 'index.html', 'app.js', 'paste.js', 'outputs.js', 'narasi.js', 'ui.js', 'theme.js', 'style.css', 'manifest.webmanifest'];
 // Ikon di-cache satu per satu: bila ada yang belum diunggah, instalasi service worker tidak ikut gagal.
 const ICONS = ['icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon.ico', 'icons/favicon-32.png', 'icons/favicon-16.png', 'icons/logo-mark.png'];

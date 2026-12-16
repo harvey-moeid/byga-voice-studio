@@ -164,6 +164,7 @@ function logout(reason) {
   sampleUrls.forEach((u) => URL.revokeObjectURL(u));
   sampleUrls.clear();
   $('voiceList').replaceChildren();
+  $('speakers').replaceChildren();
   $('app').hidden = true;
   $('login').hidden = false;
   $('logout').hidden = true;
@@ -230,7 +231,20 @@ function renderSpeakers() {
     sel.append(el('option', { value: '', text: '- pilih sampel -' }));
     voices.forEach((v) => sel.append(el('option', { value: v.path, text: v.name })));
     sel.value = s.voice;
+    const slot = el('div', { class: 'slot' });
+    const play = el('button', { type: 'button', class: 'fit', text: 'Putar', 'aria-label': 'Putar sampel karakter ' + (i + 1) });
+    play.disabled = !sel.value;
+    play.addEventListener('click', async () => {
+      const path = sel.value;
+      const v = voices.find((x) => x.path === path);
+      if (!v) return;
+      await playSample(v, slot, play, () => sel.value === path);
+      play.disabled = !sel.value;
+    });
     sel.addEventListener('change', () => {
+      const old = slot.querySelector('audio');
+      if (old) { old.pause(); old.remove(); }
+      play.disabled = !sel.value;
       const changed = s.voice !== sel.value;
       s.voice = sel.value;
       if (changed && s.refText) {
@@ -252,7 +266,7 @@ function renderSpeakers() {
         renderLines();
       }
     });
-    box.append(el('div', { class: 'card' }, el('div', { class: 'row' }, name, sel, del), el('label', null, 'Transkrip sampel (mode kloning dengan transkrip)', rt)));
+    box.append(el('div', { class: 'card' }, el('div', { class: 'row' }, name, sel, play, del), slot, el('label', null, 'Transkrip sampel (mode kloning dengan transkrip)', rt)));
   });
 }
 
@@ -466,8 +480,8 @@ async function refreshVoices() {
 const SAMPLE_TYPE = { wav: 'audio/wav', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4' };
 
 // Sampel ada di repo privat, jadi diunduh dengan token lalu diputar dari blob di memori.
-async function playSample(v, li, button) {
-  let player = li.querySelector('audio');
+async function playSample(v, box, button, stillWanted) {
+  let player = box.querySelector('audio');
   if (!player) {
     button.disabled = true;
     button.textContent = 'Memuat...';
@@ -479,11 +493,12 @@ async function playSample(v, li, button) {
         url = URL.createObjectURL(blob);
         sampleUrls.set(v.sha, url);
       }
+      if (stillWanted && !stillWanted()) return;
       player = el('audio', { controls: true, src: url, 'aria-label': 'Pemutar sampel ' + v.name });
       player.addEventListener('play', () => {
         document.querySelectorAll('audio').forEach((a) => { if (a !== player) a.pause(); });
       });
-      li.append(player);
+      box.append(player);
     } catch (e) {
       showErr(e);
       return;
