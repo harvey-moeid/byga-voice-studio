@@ -54,8 +54,11 @@ jobs:
               "https://api.github.com/repos/$STORAGE_REPO/contents/$1"
           }
           get "jobs/$JOB_ID/input.json" input.json
+          # .text di level atas wajib (default untuk semua variasi);
+          # tiap variasi boleh menimpa dengan .text miliknya sendiri.
           jq -e '(.text | type == "string" and length > 0)
-            and (.variants | type == "array" and length >= 1 and length <= 8)' input.json >/dev/null \
+            and (.variants | type == "array" and length >= 1 and length <= 8)
+            and (.variants | all(.[]; (.text // "x") | type == "string" and length > 0))' input.json >/dev/null \
             || { echo "input.json tidak valid"; exit 1; }
           REF=$(jq -r '.ref_seconds // 8' input.json)
           [[ "$REF" =~ ^([3-9]|1[0-9]|20)$ ]] || { echo "ref_seconds tidak valid"; exit 1; }
@@ -90,21 +93,24 @@ jobs:
       - name: Jalankan variasi
         run: |
           cd "$RUNNER_TEMP/work"
-          TEXT=$(jq -r .text input.json)
-          jq -r '.variants[] | "\(.name) \(.timesteps // 10) \(.cfg // 2.0)"' input.json > variants.txt
-          while read -r NAME TS CFG; do
+          N=$(jq '.variants | length' input.json)
+          for ((i = 0; i < N; i++)); do
+            NAME=$(jq -r ".variants[$i].name" input.json)
+            TS=$(jq -r ".variants[$i].timesteps // 10" input.json)
+            CFG=$(jq -r ".variants[$i].cfg // 2.0" input.json)
+            TEXT=$(jq -r ".variants[$i].text // .text" input.json)
             [[ "$NAME" =~ ^[a-z0-9_-]{1,32}$ ]] || { echo "nama variasi tidak valid"; exit 1; }
             [[ "$TS" =~ ^([1-9]|1[0-9]|20)$ ]] || { echo "timesteps tidak valid"; exit 1; }
             [[ "$CFG" =~ ^[0-5](\.[0-9])?$ ]] || { echo "cfg tidak valid"; exit 1; }
             START=$(date +%s.%N)
             backend/build/bin/voxcpm2-cli --cpu --seed 42 --timesteps "$TS" --cfg "$CFG" \
               -t "$TEXT" -r ref.wav -o "raw_$NAME.wav" \
-              "$BASE_GGUF" "$ACOUSTIC_GGUF" > "out/cli_$NAME.log" 2>&1
+              "$BASE_GGUF" "$ACOUSTIC_GGUF" > "out/cli_$NAME.log" 2>&1 < /dev/null
             GEN=$(echo "$(date +%s.%N) - $START" | bc)
             DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "raw_$NAME.wav")
-            echo "$NAME timesteps=$TS cfg=$CFG gen_s=$GEN audio_s=$DUR rtf=$(echo "scale=2; $GEN / $DUR" | bc)" >> out/metrics.txt
+            echo "$NAME timesteps=$TS cfg=$CFG gen_s=$GEN audio_s=$DUR rtf=$(echo "scale=2; $GEN / $DUR" | bc) text_chars=${#TEXT}" >> out/metrics.txt
             ffmpeg -nostdin -v error -i "raw_$NAME.wav" -af "loudnorm=I=-16:TP=-1.5:LRA=11" -ar 48000 -b:a 128k "out/$NAME.mp3"
-          done < variants.txt
+          done
           cat out/metrics.txt
 
       - name: Simpan hasil ke repo privat
