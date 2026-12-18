@@ -12,6 +12,7 @@ const MAX_REF_TEXT = 300;
 const NAME_RE = /^[a-z0-9_-]{1,32}$/;
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,32}$/;
 const FILE_RE = /^[A-Za-z0-9_-]+\.(wav|mp3|m4a|mp4)$/;
+const TXT_RE = /^[A-Za-z0-9_-]+\.txt$/;
 const LABEL = { queued: 'Antre', running: 'Berjalan', completed: 'Selesai', failed: 'Gagal' };
 
 // Token hanya ada di variabel ini (memori). Tidak pernah ditulis ke storage browser.
@@ -22,6 +23,8 @@ let voices = [];
 const objectUrls = [];
 // Terpisah dari objectUrls: showResults mencabut objectUrls, pemutar sampel tidak boleh ikut mati.
 const sampleUrls = new Map();
+// Isi transkrip sampel yang sudah diunduh, kunci: sha berkas .txt. Hanya di memori, dikosongkan saat keluar.
+const transcriptCache = new Map();
 let draft = loadDraft();
 let active = loadActive();
 
@@ -163,6 +166,7 @@ function logout(reason) {
   objectUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   sampleUrls.forEach((u) => URL.revokeObjectURL(u));
   sampleUrls.clear();
+  transcriptCache.clear();
   $('voiceList').replaceChildren();
   $('speakers').replaceChildren();
   $('app').hidden = true;
@@ -174,8 +178,9 @@ function logout(reason) {
 }
 
 // ---------- draf (tanpa token) ----------
+// refFrom: path sampel yang transkripnya sudah pernah dicoba diisi otomatis (supaya yang sengaja dikosongkan tidak diisi ulang).
 function defaultDraft() {
-  return { speakers: [{ name: 'ayah', voice: '', refText: '' }], lines: [{ speaker: 'ayah', text: '', pause: 400 }], ref: 8, ts: 10, cfg: 2 };
+  return { speakers: [{ name: 'ayah', voice: '', refText: '', refFrom: '' }], lines: [{ speaker: 'ayah', text: '', pause: 400 }], ref: 8, ts: 10, cfg: 2 };
 }
 function loadDraft() {
   try {
@@ -183,7 +188,7 @@ function loadDraft() {
     if (d && Array.isArray(d.speakers) && Array.isArray(d.lines)) {
       const num = (v, f) => (Number.isFinite(Number(v)) ? Number(v) : f);
       return {
-        speakers: d.speakers.slice(0, 3).map((s) => ({ name: String(s.name || ''), voice: String(s.voice || ''), refText: String(s.refText || '').slice(0, MAX_REF_TEXT) })),
+        speakers: d.speakers.slice(0, 3).map((s) => ({ name: String(s.name || ''), voice: String(s.voice || ''), refText: String(s.refText || '').slice(0, MAX_REF_TEXT), refFrom: String(s.refFrom || '') })),
         lines: d.lines.slice(0, 20).map((l) => ({ speaker: String(l.speaker || ''), text: String(l.text || ''), pause: num(l.pause, 400) })),
         ref: num(d.ref, 8), ts: num(d.ts, 10), cfg: num(d.cfg, 2)
       };
@@ -203,6 +208,44 @@ function saveActive() {
 }
 
 const normText = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+
+// ---------- transkrip sampel (berkas pendamping voices/<nama>.txt) ----------
+function baseName(file) {
+  return file.replace(/\.[^./]+$/, '');
+}
+function txtPath(audioPath) {
+  return audioPath.replace(/\.[^./]+$/, '.txt');
+}
+
+async function readTranscript(v) {
+  if (!v || !v.tx) return '';
+  if (transcriptCache.has(v.tx.sha)) return transcriptCache.get(v.tx.sha);
+  const res = await gh(contentsUrl(STORAGE, v.tx.path), { raw: true });
+  const t = normText(await res.text()).slice(0, MAX_REF_TEXT);
+  transcriptCache.set(v.tx.sha, t);
+  return t;
+}
+
+// Simpan (t tidak kosong) atau hapus (t kosong) transkrip milik sampel v.
+async function saveTranscript(v, t) {
+  if (t) {
+    await putFile(STORAGE, txtPath(v.path), textToB64(t + '\n'), 'Simpan transkrip ' + v.name);
+  } else if (v.tx) {
+    await gh(contentsUrl(STORAGE, v.tx.path), { method: 'DELETE', body: { message: 'Hapus ' + v.tx.path, sha: v.tx.sha } });
+  }
+}
+
+// Isi kolom transkrip karakter dari berkas tersimpan, kecuali pengguna sudah mengubah sampel atau mengisinya sendiri.
+async function autofillTranscript(s, rt, v) {
+  try {
+    const t = await readTranscript(v);
+    if (!t || s.voice !== v.path || s.refText) return;
+    s.refText = t;
+    rt.value = t;
+    saveDraft();
+    say('Transkrip sampel ' + v.name + ' dimuat dari storage.');
+  } catch (e) { showErr(e); }
+}
 
 // ---------- editor ----------
 function renderAll() {
@@ -247,16 +290,27 @@ function renderSpeakers() {
       play.disabled = !sel.value;
       const changed = s.voice !== sel.value;
       s.voice = sel.value;
-      if (changed && s.refText) {
+      if (changed) {
+        const had = Boolean(s.refText);
         s.refText = '';
         rt.value = '';
-        say('Transkrip dikosongkan karena sampel suara diganti.');
+        const nv = voices.find((x) => x.path === s.voice);
+        s.refFrom = nv ? nv.path : '';
+        if (nv && nv.tx) autofillTranscript(s, rt, nv);
+        else if (had) say('Transkrip dikosongkan karena sampel suara diganti.');
       }
       saveDraft();
     });
     const rt = el('textarea', { rows: 2, maxlength: MAX_REF_TEXT, spellcheck: 'false', placeholder: 'Opsional. Ketik persis ucapan di sampel (sepanjang durasi referensi), akhiri dengan tanda baca.', 'aria-label': 'Transkrip sampel karakter ' + (i + 1) });
     rt.value = s.refText || '';
     rt.addEventListener('input', () => { s.refText = rt.value; saveDraft(); });
+    // Sampel sudah dipilih tetapi transkrip tersimpannya belum pernah diisi ke karakter ini (mis. dari tempel naskah atau Narasi).
+    const cur = voices.find((x) => x.path === s.voice);
+    if (cur && s.refFrom !== cur.path) {
+      s.refFrom = cur.path;
+      saveDraft();
+      if (!s.refText && cur.tx) autofillTranscript(s, rt, cur);
+    }
     const del = el('button', {
       type: 'button', class: 'fit', text: 'Hapus', onclick: () => {
         draft.lines.forEach((l) => { if (l.speaker === s.name) l.speaker = ''; });
@@ -474,7 +528,10 @@ async function showResults(jobId, runId) {
 // ---------- profil suara ----------
 async function refreshVoices() {
   const items = await listDir(STORAGE, 'voices');
-  voices = items.filter((i) => i.type === 'file' && FILE_RE.test(i.name)).map((i) => ({ name: i.name, path: i.path, sha: i.sha, size: i.size }));
+  const txt = new Map(items.filter((i) => i.type === 'file' && TXT_RE.test(i.name)).map((i) => [baseName(i.name), { path: i.path, sha: i.sha }]));
+  voices = items.filter((i) => i.type === 'file' && FILE_RE.test(i.name)).map((i) => ({
+    name: i.name, path: i.path, sha: i.sha, size: i.size, tx: txt.get(baseName(i.name)) || null
+  }));
 }
 
 const SAMPLE_TYPE = { wav: 'audio/wav', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4' };
@@ -516,21 +573,58 @@ function renderVoices() {
   ul.replaceChildren();
   if (!voices.length) ul.append(el('li', { text: 'Belum ada sampel.' }));
   voices.forEach((v) => {
-    const li = el('li', null, el('span', { text: v.name + ' (' + Math.round(v.size / 1024) + ' KB)' }));
+    const li = el('li', null, el('span', { text: v.name + ' (' + Math.round(v.size / 1024) + ' KB)' + (v.tx ? ', ada transkrip' : '') }));
     const play = el('button', { type: 'button', text: 'Putar', onclick: () => playSample(v, li, play) });
-    li.append(play,
-      el('button', {
-        type: 'button', text: 'Hapus', onclick: async () => {
-          if (!confirm('Hapus sampel ' + v.name + ' dari storage privat?')) return;
-          try {
-            await gh(contentsUrl(STORAGE, v.path), { method: 'DELETE', body: { message: 'Hapus ' + v.path, sha: v.sha } });
-            await refreshVoices();
-            renderVoices();
-            renderSpeakers();
-            say('Sampel dihapus.');
-          } catch (e) { showErr(e); }
+    const del = el('button', {
+      type: 'button', text: 'Hapus', onclick: async () => {
+        if (!confirm('Hapus sampel ' + v.name + (v.tx ? ' beserta transkripnya' : '') + ' dari storage privat?')) return;
+        let err = null;
+        try {
+          await gh(contentsUrl(STORAGE, v.path), { method: 'DELETE', body: { message: 'Hapus ' + v.path, sha: v.sha } });
+          // Berkas transkrip dipakai bersama bila ada sampel lain dengan nama dasar yang sama (mis. ayah.wav dan ayah.mp3).
+          const shared = voices.some((o) => o !== v && baseName(o.name) === baseName(v.name));
+          if (v.tx && !shared) {
+            await gh(contentsUrl(STORAGE, v.tx.path), { method: 'DELETE', body: { message: 'Hapus ' + v.tx.path, sha: v.tx.sha } });
+          }
+        } catch (e) { err = e; }
+        try {
+          await refreshVoices();
+          renderVoices();
+          renderSpeakers();
+        } catch (e) { err = err || e; }
+        if (err) showErr(err);
+        else say('Sampel dihapus.');
+      }
+    });
+    const ta = el('textarea', { rows: 2, maxlength: MAX_REF_TEXT, spellcheck: 'false', placeholder: 'Transkrip sampel (opsional): ketik persis ucapan di sampel, akhiri dengan tanda baca.', 'aria-label': 'Transkrip sampel ' + v.name });
+    const save = el('button', {
+      type: 'button', text: 'Simpan transkrip', onclick: async () => {
+        const t = normText(ta.value);
+        if (t.length > MAX_REF_TEXT) { say('Transkrip maks ' + MAX_REF_TEXT + ' karakter.', 'err'); return; }
+        if (!t && !v.tx) { say('Transkrip masih kosong, tidak ada yang disimpan.'); return; }
+        save.disabled = true;
+        try {
+          await saveTranscript(v, t);
+          await refreshVoices();
+          renderVoices();
+          renderSpeakers();
+          say(t ? 'Transkrip tersimpan untuk ' + v.name + '.' : 'Transkrip ' + v.name + ' dihapus.');
+        } catch (e) {
+          showErr(e);
+          save.disabled = false;
         }
-      }));
+      }
+    });
+    // Selama transkrip lama belum terbaca, tombol simpan dimatikan supaya kolom kosong tidak menimpa atau menghapusnya.
+    if (v.tx) {
+      ta.disabled = true;
+      save.disabled = true;
+      readTranscript(v).then((t) => {
+        ta.value = t;
+        save.disabled = false;
+      }).catch(showErr).finally(() => { ta.disabled = false; });
+    }
+    li.append(play, del, ta, save);
     ul.append(li);
   });
 }
@@ -538,11 +632,13 @@ function renderVoices() {
 async function uploadVoice() {
   const name = $('voiceName').value.trim();
   const f = $('voiceFile').files[0];
+  const t = normText($('voiceText').value);
   if (!PROFILE_RE.test(name)) { say('Nama profil: huruf, angka, _ atau -, maks 32 karakter.', 'err'); return; }
   if (!f) { say('Pilih berkas audio.', 'err'); return; }
   const ext = (f.name.split('.').pop() || '').toLowerCase();
   if (!['wav', 'mp3', 'm4a', 'mp4'].includes(ext)) { say('Format harus wav, mp3, m4a, atau mp4.', 'err'); return; }
   if (f.size > MAX_SAMPLE_BYTES) { say('Berkas terlalu besar (maks 25 MB).', 'err'); return; }
+  if (t.length > MAX_REF_TEXT) { say('Transkrip maks ' + MAX_REF_TEXT + ' karakter.', 'err'); return; }
   if (!$('voiceConsent').checked) { say('Centang pernyataan kepemilikan/izin suara dulu.', 'err'); return; }
   const file = name + '.' + ext;
   if (!voices.some((v) => v.name === file) && voices.length >= 3) { say('Maksimal 3 profil suara. Hapus salah satu dulu.', 'err'); return; }
@@ -550,12 +646,25 @@ async function uploadVoice() {
   try {
     say('Mengunggah...');
     await putFile(STORAGE, 'voices/' + file, toB64(await f.arrayBuffer()), 'Tambah sampel ' + file);
+    // Transkrip lama tidak cocok lagi dengan sampel yang baru: diganti bila diisi, dihapus bila tidak.
+    const txtFile = 'voices/' + name + '.txt';
+    let dropped = false;
+    if (t) {
+      await putFile(STORAGE, txtFile, textToB64(t + '\n'), 'Simpan transkrip ' + file);
+    } else {
+      const sha = await getSha(STORAGE, txtFile);
+      if (sha) {
+        await gh(contentsUrl(STORAGE, txtFile), { method: 'DELETE', body: { message: 'Hapus transkrip lama ' + txtFile, sha } });
+        dropped = true;
+      }
+    }
     $('voiceFile').value = '';
+    $('voiceText').value = '';
     $('voiceConsent').checked = false;
     await refreshVoices();
     renderVoices();
     renderSpeakers();
-    say('Sampel tersimpan: ' + file);
+    say('Sampel tersimpan: ' + file + (t ? ' beserta transkrip.' : dropped ? '. Transkrip lama dihapus karena sampel diganti.' : ''));
   } catch (e) {
     showErr(e);
   } finally {
@@ -614,7 +723,7 @@ function init() {
   $('logout').addEventListener('click', () => logout());
   $('addSpeaker').addEventListener('click', () => {
     if (draft.speakers.length >= 3) { say('Maksimal 3 karakter.', 'err'); return; }
-    draft.speakers.push({ name: '', voice: '', refText: '' });
+    draft.speakers.push({ name: '', voice: '', refText: '', refFrom: '' });
     saveDraft();
     renderSpeakers();
   });

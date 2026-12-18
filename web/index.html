@@ -72,7 +72,7 @@
   <div id='app' hidden>
     <section id='tab-render' class='tab'>
       <h2>Karakter</h2>
-      <p class='hint'>Transkrip sampel bersifat opsional. Bila diisi, suara dikloning dengan mode transkrip (lebih mirip, tetapi belum diuji kualitasnya di pipeline ini). Transkrip harus sama persis dengan ucapan di sampel sepanjang durasi referensi (maks 300 karakter) dan sebaiknya berakhir dengan tanda baca. Bila kosong, dipakai mode referensi biasa.</p>
+      <p class='hint'>Transkrip sampel bersifat opsional. Bila diisi, suara dikloning dengan mode transkrip (lebih mirip, tetapi belum diuji kualitasnya di pipeline ini). Transkrip harus sama persis dengan ucapan di sampel sepanjang durasi referensi (maks 300 karakter) dan sebaiknya berakhir dengan tanda baca. Bila kosong, dipakai mode referensi biasa. Transkrip yang disimpan di tab Suara terisi otomatis saat sampel dipilih dan tetap bisa diedit di sini (perubahan di sini hanya berlaku untuk draf ini).</p>
       <div id='speakers'></div>
       <button id='addSpeaker' type='button' class='add'>+ Karakter</button>
 
@@ -130,6 +130,7 @@
       <div class='panel'>
         <label>Nama profil (huruf, angka, _ atau -)<input id='voiceName' type='text' maxlength='32' autocapitalize='off'></label>
         <label>Berkas audio (wav, mp3, m4a, mp4; maks 25 MB)<input id='voiceFile' type='file' accept='.wav,.mp3,.m4a,.mp4,audio/*,video/mp4'></label>
+        <label>Transkrip sampel (opsional, maks 300 karakter)<textarea id='voiceText' rows='2' maxlength='300' spellcheck='false' placeholder='Ketik persis ucapan di sampel (sepanjang durasi referensi), akhiri dengan tanda baca.'></textarea></label>
         <label class='check'><input id='voiceConsent' type='checkbox'><span>Saya pemilik suara ini atau punya izin untuk menggunakannya.</span></label>
         <button id='voiceUpload' type='button' class='primary'>Unggah ke storage privat</button>
       </div>
